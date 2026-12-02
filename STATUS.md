@@ -5,6 +5,11 @@
 **Round:** none in flight — the repository is set up; part 1, the concept, leads § Next.
 **Build:** none yet (part 2 brings it); no tests yet (part 1 brings the Playwright UI suite).
 **Exact next step:** the owner says which Round to start.
+**Part 1 runs in `agy`** (the owner, 2026-12-02; Claude's usage goes to Manhwara's carry). Its
+Playwright result (whether it reaches the pages served to Chrome and through WebView2's debugging
+port) is provisional until a Claude session in house-style reruns it (house-style `STATUS.md`
+§ Next *Agora's Playwright reach*): record here what was run and what it showed, and build no
+suite on it until then. The screens go ahead on the owner's screen-by-screen agreeing.
 **Open questions**, numbered as § Next cites them (1, the name, is settled in the manifest):
 
 2. **The near-limit mark**: whether an account is marked near its limit, and at what (Claude
@@ -145,7 +150,8 @@ countdown is the nearest and is looked at before a limit figure is drawn.
   its manifest's *Pinned SSE job progress strip*).
 - The UI suite is Playwright, and it becomes the test command. The part first tries whether
   Playwright reaches the pages both served to Chrome and through WebView2's debugging port,
-  where Tauri renders them; how is settled in the part.
+  where Tauri renders them; how is settled in the part. In `agy` this result is provisional
+  until Claude reruns it (§ Now).
 - The invariant *nothing listens beyond the PC* holds: a WebView2 debugging port only in a
   development build, on loopback, never in the installed manager.
 
