@@ -1,6 +1,7 @@
 // Prototype bar outside the app (manifest: The interface; gated by isPrototype).
 // Slim and collapsible so the real workspace silhouette can be judged cleanly, while keeping
-// shell variant comparison, scenario switching, accounts-only tray preview, and reset one click away.
+// Screen 1 variant comparison (sidebar toggle placement & drop preview style), scenario switching,
+// accounts-only tray preview, and reset one click away.
 
 import { iconSvg } from '../house-kit/icons.js';
 import { close, say } from '../house-kit/layers.js';
@@ -30,11 +31,19 @@ export function renderProtoBar(host, store, actions) {
             <span class="ag-proto-tag">Prototype · Part 1</span>
 
             <div class="ag-proto-group">
-                <span class="ag-proto-label">Shell</span>
-                <hk-segmented class="hk-segmented hk-own-widths" id="proto-shell-variant" value="${esc(state.ui.shellVariant)}">
-                    <button type="button" data-value="topbar">Top bar</button>
-                    <button type="button" data-value="topbar-search">Top bar + Ctrl K</button>
-                    <button type="button" data-value="slim">Slim bar</button>
+                <span class="ag-proto-label">Toggle</span>
+                <hk-segmented class="hk-segmented hk-own-widths" id="proto-toggle-variant" value="${esc(state.ui.toggleVariant)}">
+                    <button type="button" data-value="after-nav">After nav</button>
+                    <button type="button" data-value="edge-tab">Edge tab</button>
+                    <button type="button" data-value="pane-corner">Pane corner</button>
+                </hk-segmented>
+            </div>
+
+            <div class="ag-proto-group">
+                <span class="ag-proto-label">Drop</span>
+                <hk-segmented class="hk-segmented hk-own-widths" id="proto-drop-variant" value="${esc(state.ui.dropVariant)}">
+                    <button type="button" data-value="grid-2x2">2×2 grid</button>
+                    <button type="button" data-value="snap-bar">Snap bar</button>
                 </hk-segmented>
             </div>
 
@@ -65,8 +74,12 @@ export function renderProtoBar(host, store, actions) {
         <hk-popover id="proto-tray-popover" class="hk-popover ag-tray-popover" label="Windows tray menu preview"></hk-popover>
     `;
 
-    host.querySelector('#proto-shell-variant')?.addEventListener('change', e => {
-        store.update(s => { s.ui.shellVariant = e.detail.value; });
+    host.querySelector('#proto-toggle-variant')?.addEventListener('change', e => {
+        store.update(s => { s.ui.toggleVariant = e.detail.value; });
+    });
+
+    host.querySelector('#proto-drop-variant')?.addEventListener('change', e => {
+        store.update(s => { s.ui.dropVariant = e.detail.value; });
     });
 
     host.querySelector('#proto-scenario')?.addEventListener('change', e => {
@@ -74,9 +87,14 @@ export function renderProtoBar(host, store, actions) {
     });
 
     host.querySelector('#proto-reset-btn')?.addEventListener('click', () => {
-        const keepVariant = store.get().ui.shellVariant;
+        const cur = store.get().ui;
+        const keepToggle = cur.toggleVariant;
+        const keepDrop = cur.dropVariant;
         store.reset();
-        store.update(s => { s.ui.shellVariant = keepVariant; });
+        store.update(s => {
+            s.ui.toggleVariant = keepToggle;
+            s.ui.dropVariant = keepDrop;
+        });
         say('Prototype data reset');
     });
 
@@ -92,10 +110,13 @@ export function renderProtoBar(host, store, actions) {
 }
 
 function applyScenario(store, scenario) {
-    const keepVariant = store.get().ui.shellVariant;
+    const cur = store.get().ui;
+    const keepToggle = cur.toggleVariant;
+    const keepDrop = cur.dropVariant;
     store.reset();
     store.update(s => {
-        s.ui.shellVariant = keepVariant;
+        s.ui.toggleVariant = keepToggle;
+        s.ui.dropVariant = keepDrop;
         s.ui.protoScenario = scenario;
         if (scenario === 'all-refused') {
             for (const acc of s.accounts) {

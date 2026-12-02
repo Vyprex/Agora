@@ -1085,8 +1085,9 @@ function initialState() {
     return {
         ui: {
             route: 'sessions',
-            protoScenario: 'full',  // 'full' | 'empty' | 'all-refused' | 'error'
-            shellVariant: 'topbar', // 'topbar' | 'topbar-search' | 'slim'
+            protoScenario: 'full',     // 'full' | 'empty' | 'all-refused' | 'error'
+            toggleVariant: 'after-nav', // 'after-nav' | 'edge-tab' | 'pane-corner'
+            dropVariant: 'grid-2x2',    // 'grid-2x2' | 'snap-bar'
             protoBarCollapsed: false,
             drawerOpen: true,
             endedGroupOpen: false,

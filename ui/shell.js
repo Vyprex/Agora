@@ -1,72 +1,42 @@
-// Top-bar desktop shell with three prototype variants for comparison (Top bar, Top bar + Ctrl+K,
-// and Slim bar), fixed Sessions list toggle, Quick Jump dialog, and Quit confirmation dialog.
+// Calm house Top-bar desktop shell (60 px), Quick Jump dialog (Ctrl+K), and Quit confirmation.
+// The Sessions list toggle supports three prototype placements (after-nav, edge-tab, pane-corner)
+// while keeping Agora, main navigation, and right-end icons 100% motionless across every route.
 
 import { iconSvg } from './house-kit/icons.js';
 import { closeDialog, openDialog, say } from './house-kit/layers.js';
 import { collectNeedsAttention, esc, fmtPercent, fmtRemaining, stateTone } from './format.js';
 
-let mountedVariant = null;
+let mountedToggleVariant = null;
 
-function sidebarToggleIcon() {
-    // Panel-left glyph on the same 24-unit grid and 1.8 stroke as the house icons.
+/** Panel-left glyph on the same 24-unit grid and 1.8 stroke as the house icons. */
+export function sidebarToggleIcon() {
     return `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>`;
 }
 
-function headerMarkup(variant, route, drawerOpen, needsCount, hasHealthWarn) {
-    const toggleHidden = route !== 'sessions' ? 'hidden' : '';
+function headerMarkup(toggleVariant, route, drawerOpen, needsCount, hasHealthWarn, isEmptyScenario) {
+    const inTopBar = toggleVariant === 'after-nav';
+    const onSessions = route === 'sessions' && !isEmptyScenario;
     const toggleLabel = drawerOpen ? 'Hide sessions list (Ctrl+B)' : 'Show sessions list (Ctrl+B)';
-    const toggleBtnClass = variant === 'slim'
-        ? 'hk-icon-button small ag-sidebar-toggle'
-        : 'hk-icon-button ag-sidebar-toggle';
 
-    const toggleHtml = `
-        <button type="button" class="${toggleBtnClass}" id="shell-drawer-toggle" aria-label="${esc(toggleLabel)}" aria-pressed="${drawerOpen}" ${toggleHidden}>
+    const toggleHtml = inTopBar ? `
+        <button
+            type="button"
+            class="hk-icon-button ag-sidebar-toggle ${onSessions ? '' : 'is-inactive'}"
+            id="shell-drawer-toggle"
+            aria-label="${esc(toggleLabel)}"
+            aria-pressed="${drawerOpen}"
+            ${onSessions ? '' : 'tabindex="-1" aria-hidden="true"'}
+        >
             ${sidebarToggleIcon()}
             <span class="ag-toggle-dot ${!drawerOpen && needsCount > 0 ? 'is-shown' : ''}" aria-hidden="true"></span>
         </button>
-    `;
+    ` : '';
 
     const healthDot = `<span class="ag-health-dot ${hasHealthWarn ? '' : 'is-hidden'}" title="A health check needs attention"></span>`;
 
-    if (variant === 'slim') {
-        return `
-            <header class="ag-slim-bar" data-shell-bar>
-                <div class="ag-slim-start">
-                    ${toggleHtml}
-                    <nav class="hk-place-switch ag-slim-switch" aria-label="Main places">
-                        <a href="#sessions" data-route="sessions" ${route === 'sessions' ? 'aria-current="page"' : ''}>
-                            ${iconSvg('messages')}
-                            <span>Sessions</span>
-                        </a>
-                        <a href="#overview" data-route="overview" ${route === 'overview' ? 'aria-current="page"' : ''}>
-                            ${iconSvg('patterns')}
-                            <span>Overview</span>
-                        </a>
-                        <a href="#statistics" data-route="statistics" ${route === 'statistics' ? 'aria-current="page"' : ''}>
-                            ${iconSvg('highest-first')}
-                            <span>Statistics</span>
-                        </a>
-                    </nav>
-                </div>
-
-                <div class="ag-slim-end">
-                    <button type="button" class="hk-icon-button small" id="shell-quick-jump-btn" aria-label="Jump to session or account (Ctrl+K)">
-                        ${iconSvg('search')}
-                    </button>
-                    <a class="hk-icon-button small ag-rail-health-host" href="#settings" data-route="settings" aria-label="Settings" ${route === 'settings' ? 'aria-current="page"' : ''}>
-                        ${iconSvg('settings')}
-                        ${healthDot}
-                    </a>
-                </div>
-            </header>
-        `;
-    }
-
-    const withSearch = variant === 'topbar-search';
     return `
-        <header class="hk-topbar ${withSearch ? '' : 'ag-topbar-calm'}" data-shell-bar>
+        <header class="hk-topbar ag-topbar-calm" data-shell-bar>
             <div class="hk-topbar-start">
-                ${toggleHtml}
                 <a class="hk-app-name" href="#sessions" data-route="sessions">Agora</a>
                 <nav class="hk-place-switch" aria-label="Main places">
                     <a href="#sessions" data-route="sessions" ${route === 'sessions' ? 'aria-current="page"' : ''}>
@@ -78,17 +48,8 @@ function headerMarkup(variant, route, drawerOpen, needsCount, hasHealthWarn) {
                         <span>Overview</span>
                     </a>
                 </nav>
+                ${toggleHtml}
             </div>
-
-            ${withSearch ? `
-                <div class="hk-topbar-field">
-                    <button type="button" class="hk-search hk-pill hk-opens" id="shell-search-trigger" data-dialog="quick-jump-dialog" aria-label="Jump to session or account" aria-keyshortcuts="Control+K">
-                        ${iconSvg('search')}
-                        <span>Jump to session or account…</span>
-                        <kbd class="hk-key-sign">Ctrl K</kbd>
-                    </button>
-                </div>
-            ` : ''}
 
             <div class="hk-topbar-end">
                 <a class="hk-icon-button" href="#statistics" data-route="statistics" aria-label="Statistics" ${route === 'statistics' ? 'aria-current="page"' : ''}>
@@ -105,16 +66,17 @@ function headerMarkup(variant, route, drawerOpen, needsCount, hasHealthWarn) {
 
 function mountShell(appEl, store, actions) {
     const state = store.get();
-    const variant = state.ui.shellVariant || 'topbar';
+    const toggleVariant = state.ui.toggleVariant || 'after-nav';
     const route = state.ui.route;
-    const needsCount = state.ui.protoScenario === 'empty' ? 0 : collectNeedsAttention(state).length;
-    const hasHealthWarn = state.ui.protoScenario !== 'empty' && state.healthChecks.some(h => h.status === 'warn');
+    const isEmpty = state.ui.protoScenario === 'empty';
+    const needsCount = isEmpty ? 0 : collectNeedsAttention(state).length;
+    const hasHealthWarn = !isEmpty && state.healthChecks.some(h => h.status === 'warn');
 
-    mountedVariant = variant;
-    appEl.dataset.shellVariant = variant;
+    mountedToggleVariant = toggleVariant;
+    appEl.dataset.toggleVariant = toggleVariant;
 
     appEl.innerHTML = `
-        ${headerMarkup(variant, route, state.ui.drawerOpen, needsCount, hasHealthWarn)}
+        ${headerMarkup(toggleVariant, route, state.ui.drawerOpen, needsCount, hasHealthWarn, isEmpty)}
 
         <main class="ag-main" id="main-screen"></main>
 
@@ -174,14 +136,6 @@ function mountShell(appEl, store, actions) {
         actions.toggleDrawer();
     });
 
-    appEl.querySelector('#shell-quick-jump-btn')?.addEventListener('click', () => {
-        openQuickJump(appEl, store, actions);
-    });
-
-    appEl.querySelector('#shell-search-trigger')?.addEventListener('click', () => {
-        drawQuickJumpResults(appEl, store, actions, '');
-    });
-
     const jumpInput = appEl.querySelector('#quick-jump-input');
     jumpInput?.addEventListener('input', () => {
         drawQuickJumpResults(appEl, store, actions, jumpInput.value);
@@ -204,13 +158,15 @@ function mountShell(appEl, store, actions) {
     drawQuickJumpResults(appEl, store, actions, '');
 }
 
-/** Updates header link active states, drawer toggle state, and health mark without remounting. */
+/** Updates header active states, drawer toggle state (shell & workspace), and health dot without remounting. */
 export function syncShellHeader(appEl, store) {
     const state = store.get();
     const route = state.ui.route;
     const drawerOpen = state.ui.drawerOpen;
-    const needsCount = state.ui.protoScenario === 'empty' ? 0 : collectNeedsAttention(state).length;
-    const hasHealthWarn = state.ui.protoScenario !== 'empty' && state.healthChecks.some(h => h.status === 'warn');
+    const isEmpty = state.ui.protoScenario === 'empty';
+    const onSessions = route === 'sessions' && !isEmpty;
+    const needsCount = isEmpty ? 0 : collectNeedsAttention(state).length;
+    const hasHealthWarn = !isEmpty && state.healthChecks.some(h => h.status === 'warn');
 
     for (const link of appEl.querySelectorAll('[data-shell-bar] a[data-route]')) {
         if (link.classList.contains('hk-app-name')) continue;
@@ -218,13 +174,26 @@ export function syncShellHeader(appEl, store) {
         else link.removeAttribute('aria-current');
     }
 
-    const toggleBtn = appEl.querySelector('#shell-drawer-toggle');
-    if (toggleBtn) {
-        toggleBtn.hidden = route !== 'sessions' || state.ui.protoScenario === 'empty';
-        toggleBtn.setAttribute('aria-pressed', String(drawerOpen));
-        toggleBtn.setAttribute('aria-label', drawerOpen ? 'Hide sessions list (Ctrl+B)' : 'Show sessions list (Ctrl+B)');
-        const dot = toggleBtn.querySelector('.ag-toggle-dot');
-        dot?.classList.toggle('is-shown', !drawerOpen && needsCount > 0);
+    const label = drawerOpen ? 'Hide sessions list (Ctrl+B)' : 'Show sessions list (Ctrl+B)';
+    const shellToggle = appEl.querySelector('#shell-drawer-toggle');
+    if (shellToggle) {
+        shellToggle.classList.toggle('is-inactive', !onSessions);
+        shellToggle.setAttribute('aria-pressed', String(drawerOpen));
+        shellToggle.setAttribute('aria-label', label);
+        if (onSessions) {
+            shellToggle.removeAttribute('tabindex');
+            shellToggle.removeAttribute('aria-hidden');
+        } else {
+            shellToggle.setAttribute('tabindex', '-1');
+            shellToggle.setAttribute('aria-hidden', 'true');
+        }
+        shellToggle.querySelector('.ag-toggle-dot')?.classList.toggle('is-shown', !drawerOpen && needsCount > 0);
+    }
+
+    for (const wsToggle of appEl.querySelectorAll('[data-ws-drawer-toggle]')) {
+        wsToggle.setAttribute('aria-pressed', String(drawerOpen));
+        wsToggle.setAttribute('aria-label', label);
+        wsToggle.querySelector('.ag-toggle-dot')?.classList.toggle('is-shown', !drawerOpen && needsCount > 0);
     }
 
     const healthDot = appEl.querySelector('[data-shell-bar] .ag-health-dot');
@@ -232,8 +201,8 @@ export function syncShellHeader(appEl, store) {
 }
 
 export function renderShell(appEl, store, actions, renderMain) {
-    const variant = store.get().ui.shellVariant || 'topbar';
-    if (!appEl.querySelector('#main-screen') || mountedVariant !== variant) {
+    const toggleVariant = store.get().ui.toggleVariant || 'after-nav';
+    if (!appEl.querySelector('#main-screen') || mountedToggleVariant !== toggleVariant) {
         mountShell(appEl, store, actions);
     } else {
         syncShellHeader(appEl, store);

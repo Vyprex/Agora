@@ -8,7 +8,7 @@ import './house-kit/marker.js';
 import './house-kit/scrollbar.js';
 import './house-kit/tooltip.js';
 import { motionStore, themeStore } from './house-kit/theme.js';
-import { renderSessionView, tickLiveCountdowns } from './session-view.js';
+import { openSessionFind, renderSessionView, tickLiveCountdowns } from './session-view.js';
 
 themeStore('agora');
 motionStore('agora');
@@ -49,6 +49,13 @@ if (!bridge || !sessionId) {
 
     const unsub = store.subscribe(draw);
     draw();
+
+    window.addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+            e.preventDefault();
+            openSessionFind(host, `popout-${sessionId}`);
+        }
+    });
 
     const timer = setInterval(() => tickLiveCountdowns(host, store), 1000);
     window.addEventListener('beforeunload', () => {

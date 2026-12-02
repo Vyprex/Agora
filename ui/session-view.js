@@ -10,6 +10,121 @@ const expandedItems = new Set();
 const expandedDiffs = new Set();
 const composerDrafts = new Map();
 const composerAttachments = new Map();
+const findStates = new Map(); // paneId -> { open, query, activeIndex }
+
+function getFindState(paneId) {
+    if (!findStates.has(paneId)) {
+        findStates.set(paneId, { open: false, query: '', activeIndex: 0 });
+    }
+    return findStates.get(paneId);
+}
+
+/** Removes existing find marks inside `streamInner` and merges adjacent text nodes. */
+function clearFindMarks(streamInner) {
+    if (!streamInner) return;
+    const marks = streamInner.querySelectorAll('mark.ag-find-hit');
+    for (const m of marks) {
+        const parent = m.parentNode;
+        if (!parent) continue;
+        parent.replaceChild(document.createTextNode(m.textContent || ''), m);
+        parent.normalize();
+    }
+}
+
+/** Highlights all case-insensitive occurrences of the current find query inside a pane's stream. */
+function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
+    const streamInner = host.querySelector('.ag-stream-inner');
+    const countEl = host.querySelector('[data-find-count]');
+    const prevBtn = host.querySelector('[data-find-prev]');
+    const nextBtn = host.querySelector('[data-find-next]');
+    clearFindMarks(streamInner);
+
+    const st = getFindState(paneId);
+    const rawQuery = st.query.trim();
+    if (!st.open || !rawQuery || !streamInner) {
+        if (countEl) {
+            countEl.textContent = '';
+            countEl.classList.remove('is-empty');
+        }
+        if (prevBtn) prevBtn.disabled = true;
+        if (nextBtn) nextBtn.disabled = true;
+        return;
+    }
+
+    const needle = rawQuery.toLowerCase();
+    const walker = document.createTreeWalker(streamInner, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let curNode;
+    while ((curNode = walker.nextNode())) {
+        if (curNode.nodeValue && curNode.nodeValue.toLowerCase().includes(needle)) {
+            textNodes.push(curNode);
+        }
+    }
+
+    const hits = [];
+    for (const node of textNodes) {
+        const text = node.nodeValue;
+        const lower = text.toLowerCase();
+        let pos = 0;
+        let idx = lower.indexOf(needle, pos);
+        if (idx === -1) continue;
+        const frag = document.createDocumentFragment();
+        while (idx !== -1) {
+            if (idx > pos) frag.appendChild(document.createTextNode(text.slice(pos, idx)));
+            const mark = document.createElement('mark');
+            mark.className = 'ag-find-hit';
+            mark.textContent = text.slice(idx, idx + rawQuery.length);
+            frag.appendChild(mark);
+            hits.push(mark);
+            pos = idx + rawQuery.length;
+            idx = lower.indexOf(needle, pos);
+        }
+        if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
+        node.parentNode?.replaceChild(frag, node);
+    }
+
+    if (hits.length === 0) {
+        st.activeIndex = 0;
+        if (countEl) {
+            countEl.textContent = '0 matches';
+            countEl.classList.add('is-empty');
+        }
+        if (prevBtn) prevBtn.disabled = true;
+        if (nextBtn) nextBtn.disabled = true;
+        return;
+    }
+
+    st.activeIndex = ((st.activeIndex % hits.length) + hits.length) % hits.length;
+    const current = hits[st.activeIndex];
+    current.classList.add('is-current');
+    if (countEl) {
+        countEl.textContent = `${st.activeIndex + 1} / ${hits.length}`;
+        countEl.classList.remove('is-empty');
+    }
+    if (prevBtn) prevBtn.disabled = false;
+    if (nextBtn) nextBtn.disabled = false;
+    if (scrollToCurrent) {
+        current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+}
+
+/** Opens and focuses the floating in-session Find bar for `paneId` inside `rootEl`. */
+export function openSessionFind(rootEl, paneId) {
+    const bar = rootEl.querySelector(`[data-find-bar="${CSS.escape(paneId)}"]`);
+    if (!bar) return false;
+    const host = bar.closest('.ag-pane-inner') ?? rootEl;
+    const st = getFindState(paneId);
+    st.open = true;
+    bar.classList.remove('is-hidden');
+    host.querySelector('[data-act="find-in-session"]')?.classList.add('ag-icon-lit');
+    applyFindHighlights(host, paneId, { scrollToCurrent: true });
+    const input = bar.querySelector('[data-find-input]');
+    if (input) {
+        input.focus();
+        input.select();
+    }
+    return true;
+}
 
 function attachmentsOf(sessionId) {
     if (!composerAttachments.has(sessionId)) composerAttachments.set(sessionId, []);
@@ -29,14 +144,15 @@ export function modelShortName(state, session) {
 
 /**
  * Renders a single session into `host`.
- * Options: { paneId, isActive, canSplit, paneCount, isMaximized, isPopout, onFocus, onClosePane,
- *            onToggleMaximize, onSplit, onDockBack }.
+ * Options: { paneId, isActive, canSplitRight, canSplitDown, paneCount, isMaximized, isPopout,
+ *            onFocus, onClosePane, onToggleMaximize, onSplit, onDockBack }.
  */
 export function renderSessionView(host, session, store, actions, opts = {}) {
     const {
         paneId = 'pane-1',
         isActive = true,
-        canSplit = true,
+        canSplitRight = true,
+        canSplitDown = true,
         paneCount = 1,
         isMaximized = false,
         isPopout = false,
@@ -109,6 +225,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
 
     const paneEl = host.querySelector('.ag-stream');
     const prevScroll = paneEl ? paneEl.scrollTop : null;
+    const findSt = getFindState(paneId);
 
     host.innerHTML = `
         <div class="ag-session-shell ${isActive ? 'is-focused' : ''}" data-session-view="${esc(session.id)}">
@@ -127,15 +244,16 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                         ${iconSvg('opens-here')}
                     </button>
 
+                    <button type="button" class="hk-icon-button small ${findSt.open ? 'ag-icon-lit' : ''}" data-act="find-in-session" title="Find in session (Ctrl+F)" aria-label="Find in session">
+                        ${iconSvg('search')}
+                    </button>
+
                     ${isPopout ? `
                         <button type="button" class="hk-button small quiet" data-act="dock-back" title="Return this session to the main window">
                             ${iconSvg('back')}
                             Dock back
                         </button>
                     ` : `
-                        <button type="button" class="hk-icon-button small" data-act="pop-out" title="Pop out into own window" aria-label="Pop out into own window">
-                            ${iconSvg('leaves-app')}
-                        </button>
                         ${paneCount > 1 || isMaximized ? `
                             <button type="button" class="hk-icon-button small ${isMaximized ? 'ag-icon-lit' : ''}" data-act="maximize" title="${isMaximized ? 'Restore split layout' : 'Maximize pane'}" aria-label="${isMaximized ? 'Restore split layout' : 'Maximize pane'}">
                                 ${iconSvg('view-covers')}
@@ -158,9 +276,20 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
             ${noticesHtml ? `<div class="ag-notices-stack">${noticesHtml}</div>` : ''}
             ${bgHtml}
 
-            <div class="ag-stream hk-scroll" data-stream>
-                <div class="ag-stream-inner">
-                    ${streamHtml}
+            <div class="ag-stream-wrap">
+                <div class="ag-find-bar ${findSt.open ? '' : 'is-hidden'}" data-find-bar="${esc(paneId)}" role="search" aria-label="Find in session">
+                    ${iconSvg('search')}
+                    <input type="search" class="ag-find-input" data-find-input placeholder="Find in session…" value="${esc(findSt.query)}">
+                    <span class="ag-find-count hk-figures" data-find-count></span>
+                    <button type="button" class="hk-icon-button small" data-find-prev title="Previous match (Shift+Enter)" aria-label="Previous match">${iconSvg('previous')}</button>
+                    <button type="button" class="hk-icon-button small" data-find-next title="Next match (Enter)" aria-label="Next match">${iconSvg('next')}</button>
+                    <button type="button" class="hk-icon-button small" data-find-close title="Close find (Esc)" aria-label="Close find">${iconSvg('close')}</button>
+                </div>
+
+                <div class="ag-stream hk-scroll" data-stream>
+                    <div class="ag-stream-inner">
+                        ${streamHtml}
+                    </div>
                 </div>
             </div>
 
@@ -176,7 +305,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         </hk-popover>
 
         <hk-popover id="${esc(idOptionsPop)}" class="hk-popover ag-options-popover" label="Session options">
-            ${renderOptionsPopover(session, { isPopout, canSplit, paneCount })}
+            ${renderOptionsPopover(session, { isPopout, canSplitRight, canSplitDown })}
         </hk-popover>
 
         <hk-menu id="${esc(idModelMenu)}" class="hk-menu" label="Model" value="${esc(session.model)}">
@@ -195,8 +324,12 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         if (nextStream) nextStream.scrollTop = prevScroll;
     }
 
+    if (findSt.open) {
+        applyFindHighlights(host, paneId, { scrollToCurrent: false });
+    }
+
     wireSessionViewEvents(host, session, store, actions, {
-        idAccountPop, idOptionsPop, idModelMenu, idEffortMenu, idModeMenu,
+        paneId, idAccountPop, idOptionsPop, idModelMenu, idEffortMenu, idModeMenu,
         onFocus, onClosePane, onToggleMaximize, onSplit, onDockBack,
     });
 }
@@ -288,7 +421,7 @@ function renderAccountPopover(session, cli, acc, now, takesCommands) {
     `;
 }
 
-function renderOptionsPopover(session, { isPopout, canSplit }) {
+function renderOptionsPopover(session, { isPopout, canSplitRight, canSplitDown }) {
     return `
         <div class="ag-pop-section">
             <div class="ag-pop-label">Conversation detail</div>
@@ -310,11 +443,11 @@ function renderOptionsPopover(session, { isPopout, canSplit }) {
         ${!isPopout ? `
             <hr class="ag-pop-sep">
             <div class="ag-pop-menu-list">
-                <button type="button" class="ag-pop-menu-item" data-act="split-right" ${canSplit ? '' : 'disabled'}>
+                <button type="button" class="ag-pop-menu-item" data-act="split-right" ${canSplitRight ? '' : 'disabled'}>
                     ${iconSvg('layers')}
                     <span>Split right</span>
                 </button>
-                <button type="button" class="ag-pop-menu-item" data-act="split-down" ${canSplit ? '' : 'disabled'}>
+                <button type="button" class="ag-pop-menu-item" data-act="split-down" ${canSplitDown ? '' : 'disabled'}>
                     ${iconSvg('lists')}
                     <span>Split down</span>
                 </button>
@@ -851,12 +984,48 @@ function renderComposer({
 
 function wireSessionViewEvents(host, session, store, actions, ctx) {
     const {
-        idAccountPop, idOptionsPop, idModelMenu, idEffortMenu, idModeMenu,
+        paneId, idAccountPop, idOptionsPop, idModelMenu, idEffortMenu, idModeMenu,
         onFocus, onClosePane, onToggleMaximize, onSplit, onDockBack,
     } = ctx;
 
     const accountPop = host.querySelector(`#${CSS.escape(idAccountPop)}`);
     const optionsPop = host.querySelector(`#${CSS.escape(idOptionsPop)}`);
+    const findBar = host.querySelector('[data-find-bar]');
+    const findInput = host.querySelector('[data-find-input]');
+
+    const closeFind = () => {
+        const st = getFindState(paneId);
+        st.open = false;
+        findBar?.classList.add('is-hidden');
+        host.querySelector('[data-act="find-in-session"]')?.classList.remove('ag-icon-lit');
+        clearFindMarks(host.querySelector('.ag-stream-inner'));
+    };
+
+    const stepFind = delta => {
+        const st = getFindState(paneId);
+        st.activeIndex += delta;
+        applyFindHighlights(host, paneId, { scrollToCurrent: true });
+    };
+
+    findInput?.addEventListener('input', () => {
+        const st = getFindState(paneId);
+        st.query = findInput.value;
+        st.activeIndex = 0;
+        applyFindHighlights(host, paneId, { scrollToCurrent: true });
+    });
+    findInput?.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            stepFind(e.shiftKey ? -1 : 1);
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            closeFind();
+        }
+    });
+    host.querySelector('[data-find-prev]')?.addEventListener('click', () => stepFind(-1));
+    host.querySelector('[data-find-next]')?.addEventListener('click', () => stepFind(1));
+    host.querySelector('[data-find-close]')?.addEventListener('click', closeFind);
 
     host.querySelector('.ag-session-shell')?.addEventListener('pointerdown', () => {
         onFocus?.();
@@ -912,6 +1081,12 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const actBtn = e.target.closest('[data-act]');
         if (actBtn) {
             const act = actBtn.dataset.act;
+            if (act === 'find-in-session') {
+                const st = getFindState(paneId);
+                if (st.open) closeFind();
+                else openSessionFind(host, paneId);
+                return;
+            }
             if (act === 'close-pane') { onClosePane?.(); return; }
             if (act === 'maximize') { onToggleMaximize?.(); return; }
             if (act === 'pop-out') { closeAllPops(); actions.popOutSession(session.id); return; }

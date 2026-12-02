@@ -14,8 +14,8 @@ import { createStore, isPrototype } from './data.js';
 import { renderProtoBar } from './proto/bar.js';
 import { openNextScreenNote, openQuickJump, openQuitDialog, renderShell, syncShellHeader } from './shell.js';
 import { renderSessionsScreen } from './screens/sessions.js';
-import { tickLiveCountdowns } from './session-view.js';
-import { clickSessionInList, focusOrOpenSession, listPanes, removeSessionFromLayout } from './workspace.js';
+import { openSessionFind, tickLiveCountdowns } from './session-view.js';
+import { clickSessionInList, findPaneById, focusOrOpenSession, listOccupiedPanes, listPanes, removeSessionFromLayout } from './workspace.js';
 
 themeStore('agora');
 motionStore('agora');
@@ -277,12 +277,22 @@ window.addEventListener('popstate', () => {
     settle(saved ?? 0);
 });
 
-// Keyboard shortcuts: Ctrl+B toggles the Sessions list; Ctrl+K opens Quick Jump in variants without .hk-topbar-field.
+// Keyboard shortcuts: Ctrl+B toggles the Sessions list; Ctrl+F opens in-session Find; Ctrl+K opens Quick Jump.
 window.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
         if (store.get().ui.route !== 'sessions') return;
         e.preventDefault();
         actions.toggleDrawer();
+        return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        const st = store.get();
+        if (st.ui.route !== 'sessions' || st.ui.protoScenario === 'empty' || topLayer()) return;
+        const active = st.ui.activePaneId ? findPaneById(st.ui.layout, st.ui.activePaneId) : null;
+        const target = (active && active.sessionId) ? active : listOccupiedPanes(st.ui.layout)[0];
+        if (!target) return;
+        e.preventDefault();
+        openSessionFind(appEl, target.id);
         return;
     }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {

@@ -167,7 +167,7 @@ body:has(.ag-proto-bar) {
 .ag-tray-item-sub { font-size: var(--type-small); color: var(--text-muted); }
 .ag-tray-sep { width: 100%; height: 1px; border: 0; margin: 4px 0; background: var(--hairline); }
 
-/* --- Shell (Top bar variants & Quick Jump) & shared helpers ---------------------------------- */
+/* --- Shell (Calm house Top bar & Quick Jump) & shared helpers -------------------------------- */
 
 .hk-topbar.ag-topbar-calm {
     grid-template-columns: minmax(max-content, 1fr) max-content;
@@ -177,51 +177,15 @@ body:has(.ag-proto-bar) {
     grid-column: 2;
 }
 
-.ag-slim-bar {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    height: 44px;
-    padding: 0 12px;
-    border-bottom: 1px solid var(--hairline);
-    background: var(--bg);
-}
-
-.ag-slim-start, .ag-slim-end {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-}
-
-.ag-slim-end {
-    gap: 4px;
-}
-
-.ag-slim-switch {
-    height: 32px;
-    padding: 2px;
-}
-
-.ag-slim-switch > a {
-    height: 26px;
-    padding: 0 11px 0 9px;
-    font-size: var(--type-small);
-    gap: 6px;
-}
-
-.ag-slim-switch > a .hk-icon {
-    width: 14px;
-    height: 14px;
-}
-
 .ag-sidebar-toggle {
     position: relative;
+    transition: opacity var(--motion-quick), background var(--motion-quick), color var(--motion-quick);
+}
+
+.ag-sidebar-toggle.is-inactive {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
 }
 
 .ag-sidebar-toggle[aria-pressed="true"] {
@@ -247,7 +211,8 @@ body:has(.ag-proto-bar) {
     transition: opacity var(--motion-quick);
 }
 
-.ag-sidebar-toggle.small .ag-toggle-dot {
+.ag-sidebar-toggle.small .ag-toggle-dot,
+.ag-corner-toggle .ag-toggle-dot {
     top: 5px;
     right: 5px;
 }
@@ -381,12 +346,76 @@ body:has(.ag-proto-bar) {
 /* --- Sessions screen: Smooth-sliding drawer + Spatial snapped tiling canvas ------------------ */
 
 .ag-sessions-workspace {
+    position: relative;
     display: flex;
     flex: 1;
     min-width: 0;
     min-height: 0;
     height: 100%;
     overflow: hidden;
+}
+
+/* Variant: Pane corner — pinned at top-left of Sessions workspace on the 44 px header row */
+.ag-corner-toggle {
+    position: absolute;
+    top: 6px;
+    left: 8px;
+    z-index: 12;
+}
+
+.ag-sessions-workspace[data-toggle-variant="pane-corner"] .ag-drawer-head {
+    padding-left: 44px;
+}
+
+.ag-sessions-workspace[data-toggle-variant="pane-corner"].drawer-closed .ag-pane.is-top-left .ag-pane-bar {
+    padding-left: 44px;
+}
+
+/* Variant: Edge tab — sleek vertical pull pill flush against the left edge when drawer is closed */
+.ag-edge-tab {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translate(-100%, -50%);
+    z-index: 12;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 52px;
+    padding: 0;
+    border: 1px solid var(--hairline-strong);
+    border-left: 0;
+    border-radius: 0 var(--radius) var(--radius) 0;
+    background: var(--surface);
+    color: var(--text-muted);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    box-shadow: 2px 0 10px rgb(0 0 0 / 0.18);
+    transition: transform var(--motion) var(--ease), opacity var(--motion-quick), background var(--motion-quick), color var(--motion-quick), width var(--motion-quick);
+}
+
+.ag-sessions-workspace.drawer-closed .ag-edge-tab {
+    transform: translate(0, -50%);
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.ag-edge-tab:hover {
+    width: 24px;
+    background: var(--surface-high);
+    color: var(--text);
+}
+
+.ag-edge-tab .hk-icon {
+    width: 13px;
+    height: 13px;
+}
+
+.ag-edge-tab .ag-toggle-dot {
+    top: 6px;
+    right: 4px;
 }
 
 /* Smooth collapsible Sessions drawer (fixed inner width prevents text wrap during glide) */
@@ -653,7 +682,7 @@ body:has(.ag-proto-bar) {
     flex: none;
 }
 
-/* Workspace canvas container + whole-canvas 9-zone drop layer */
+/* Workspace canvas container + clean 2x2 hairline blueprint & Snap Layout bar */
 .ag-canvas-wrap {
     position: relative;
     flex: 1;
@@ -668,11 +697,11 @@ body:has(.ag-proto-bar) {
 .ag-canvas-drop-layer {
     position: absolute;
     inset: 0;
-    z-index: 25;
+    z-index: 24;
     display: none;
     padding: 12px;
     box-sizing: border-box;
-    background: color-mix(in srgb, var(--bg) 72%, transparent);
+    background: color-mix(in srgb, var(--bg) 68%, transparent);
     backdrop-filter: blur(2px);
 }
 
@@ -680,35 +709,127 @@ body.ag-dragging-canvas-mode .ag-canvas-drop-layer {
     display: block;
 }
 
-.ag-canvas-zones-grid {
-    position: relative;
-    z-index: 2;
-    display: grid;
-    grid-template-columns: 30% 40% 30%;
-    grid-template-rows: 30% 40% 30%;
+.ag-canvas-drop-layer.is-snap-bar-mode {
+    background: color-mix(in srgb, var(--bg) 42%, transparent);
+    backdrop-filter: none;
+}
+
+/* Variant A: Clean 2x2 hairline blueprint (no colliding 3x3 dashed cells) */
+.ag-blueprint-2x2 {
+    position: absolute;
+    inset: 12px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-large);
+    background: color-mix(in srgb, var(--surface-low) 36%, transparent);
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.ag-bp-axis {
+    position: absolute;
+    background: var(--hairline);
+}
+
+.ag-bp-v {
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+}
+
+.ag-bp-h {
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 1px;
+}
+
+.ag-bp-hint {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    padding: 6px 14px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--hairline);
+    background: var(--surface);
+    color: var(--text-muted);
+    font-size: var(--type-small);
+    white-space: nowrap;
+    transition: opacity var(--motion-quick);
+}
+
+.ag-canvas-drop-layer.has-active-zone .ag-bp-hint {
+    opacity: 0;
+}
+
+/* Variant B: Windows 11-style floating top-center Snap Layout bar */
+.ag-snap-bar-host {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translate(-50%, -14px);
+    z-index: 30;
+    opacity: 0;
+    pointer-events: none;
+    transition: transform var(--motion-quick) var(--ease), opacity var(--motion-quick);
+}
+
+body.ag-dragging-session .ag-snap-bar-host {
+    transform: translate(-50%, 0);
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.ag-snap-bar {
+    display: flex;
+    align-items: center;
     gap: 8px;
-    width: 100%;
-    height: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-large);
+    background: color-mix(in srgb, var(--surface-high) 94%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.36);
+}
+
+.ag-snap-tpl {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: 3px;
+    width: 54px;
+    height: 34px;
+    padding: 3px;
+    box-sizing: border-box;
+    border-radius: var(--radius-small);
+    background: color-mix(in srgb, var(--bg) 55%, transparent);
+    border: 1px solid var(--hairline);
+}
+
+.ag-snap-tpl-slot {
+    border-radius: 3px;
+    border: 1px solid var(--hairline-strong);
+    background: var(--surface-low);
+    transition: background var(--motion-quick), border-color var(--motion-quick);
+}
+
+.ag-snap-tpl-slot:hover,
+.ag-snap-tpl-slot.is-over {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.ag-snap-bar-preview-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 26;
+    display: none;
     pointer-events: none;
 }
 
-.ag-canvas-zone-cell {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px dashed var(--hairline-strong);
-    border-radius: var(--radius);
-    background: color-mix(in srgb, var(--surface-low) 45%, transparent);
-    color: var(--text-faint);
-    font-size: var(--type-small);
-    font-weight: var(--weight-strong);
-    transition: border-color var(--motion-quick), color var(--motion-quick), background var(--motion-quick);
-}
-
-.ag-canvas-zone-cell.is-over {
-    border-color: transparent;
-    background: transparent;
-    color: transparent;
+.ag-snap-bar-preview-layer.is-showing {
+    display: block;
 }
 
 .ag-canvas-footprint {
@@ -733,35 +854,35 @@ body.ag-dragging-canvas-mode .ag-canvas-drop-layer {
 }
 
 .ag-canvas-footprint[data-zone="left"] {
-    top: 12px; bottom: 12px; left: 12px; width: calc(50% - 16px);
+    top: 12px; bottom: 12px; left: 12px; width: calc(50% - 14px);
 }
 
 .ag-canvas-footprint[data-zone="right"] {
-    top: 12px; bottom: 12px; right: 12px; width: calc(50% - 16px);
+    top: 12px; bottom: 12px; right: 12px; width: calc(50% - 14px);
 }
 
 .ag-canvas-footprint[data-zone="top"] {
-    top: 12px; left: 12px; right: 12px; height: calc(50% - 16px);
+    top: 12px; left: 12px; right: 12px; height: calc(50% - 14px);
 }
 
 .ag-canvas-footprint[data-zone="bottom"] {
-    bottom: 12px; left: 12px; right: 12px; height: calc(50% - 16px);
+    bottom: 12px; left: 12px; right: 12px; height: calc(50% - 14px);
 }
 
 .ag-canvas-footprint[data-zone="top-left"] {
-    top: 12px; left: 12px; width: calc(50% - 16px); height: calc(50% - 16px);
+    top: 12px; left: 12px; width: calc(50% - 14px); height: calc(50% - 14px);
 }
 
 .ag-canvas-footprint[data-zone="top-right"] {
-    top: 12px; right: 12px; width: calc(50% - 16px); height: calc(50% - 16px);
+    top: 12px; right: 12px; width: calc(50% - 14px); height: calc(50% - 14px);
 }
 
 .ag-canvas-footprint[data-zone="bottom-left"] {
-    bottom: 12px; left: 12px; width: calc(50% - 16px); height: calc(50% - 16px);
+    bottom: 12px; left: 12px; width: calc(50% - 14px); height: calc(50% - 14px);
 }
 
 .ag-canvas-footprint[data-zone="bottom-right"] {
-    bottom: 12px; right: 12px; width: calc(50% - 16px); height: calc(50% - 16px);
+    bottom: 12px; right: 12px; width: calc(50% - 14px); height: calc(50% - 14px);
 }
 
 /* Tiling canvas & binary split nodes */
@@ -850,45 +971,10 @@ body.ag-dragging-canvas-mode .ag-canvas-drop-layer {
     flex-direction: column;
 }
 
-/* Visible per-pane split guides while dragging on a multi-pane canvas */
-.ag-pane-guides {
-    position: absolute;
-    inset: 8px;
-    z-index: 14;
-    pointer-events: none;
-    display: none;
-    border-radius: var(--radius);
-    background: color-mix(in srgb, var(--bg) 42%, transparent);
+/* Quiet drop-ready border while dragging on a multi-pane canvas (no colliding dashed boxes) */
+body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-pane {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hairline-strong) 75%, transparent);
 }
-
-body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-pane-guides {
-    display: block;
-}
-
-.ag-pane:has(.ag-snap-overlay[data-zone]) .ag-pane-guides {
-    opacity: 0.3;
-}
-
-.ag-guide-edge, .ag-guide-center {
-    position: absolute;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px dashed var(--hairline-strong);
-    border-radius: var(--radius-small);
-    background: color-mix(in srgb, var(--surface-low) 65%, transparent);
-    color: var(--text-faint);
-    font-size: var(--type-caption);
-    font-weight: var(--weight-strong);
-    letter-spacing: 0.02em;
-}
-
-.ag-guide-edge.edge-left { top: 22%; bottom: 22%; left: 4px; width: 22%; }
-.ag-guide-edge.edge-right { top: 22%; bottom: 22%; right: 4px; width: 22%; }
-.ag-guide-edge.edge-top { top: 4px; left: 26%; right: 26%; height: 20%; }
-.ag-guide-edge.edge-bottom { bottom: 4px; left: 26%; right: 26%; height: 20%; }
-.ag-guide-center { top: 28%; bottom: 28%; left: 28%; right: 28%; }
-.ag-pane-guides.no-split .ag-guide-center { inset: 6px; }
 
 /* Empty slot inside a split layout */
 .ag-empty-slot {
@@ -1357,7 +1443,83 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
     background: var(--hover);
 }
 
-/* Conversation stream */
+/* Conversation stream & floating in-session Find bar (Ctrl+F) */
+.ag-stream-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.ag-find-bar {
+    position: absolute;
+    top: 10px;
+    right: 16px;
+    z-index: 8;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: calc(100% - 32px);
+    padding: 4px 6px 4px 10px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius);
+    background: var(--surface-high);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.34);
+}
+
+.ag-find-bar.is-hidden {
+    display: none;
+}
+
+.ag-find-bar > .hk-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--text-muted);
+    flex: none;
+}
+
+.ag-find-input {
+    width: 170px;
+    min-width: 90px;
+    flex: 1 1 170px;
+    height: 26px;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: var(--weight-body) var(--type-small)/1.2 var(--font);
+    outline: none;
+}
+
+.ag-find-input::placeholder {
+    color: var(--text-faint);
+}
+
+.ag-find-count {
+    font-size: var(--type-caption);
+    color: var(--text-muted);
+    white-space: nowrap;
+    padding: 0 4px;
+}
+
+.ag-find-count.is-empty {
+    color: var(--warn);
+}
+
+mark.ag-find-hit {
+    padding: 0 1px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--warn) 30%, transparent);
+    color: inherit;
+}
+
+mark.ag-find-hit.is-current {
+    background: var(--warn);
+    color: var(--bg);
+}
+
 .ag-stream {
     flex: 1;
     min-height: 0;
