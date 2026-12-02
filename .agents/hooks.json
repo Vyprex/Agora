@@ -1,0 +1,30 @@
+{
+  "house-style": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy.mjs SessionStart",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy.mjs PreInvocation",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/agy.mjs PreToolUse",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

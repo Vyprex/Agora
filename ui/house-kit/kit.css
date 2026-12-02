@@ -1,0 +1,1907 @@
+/* The house kit, web form (INTERFACE.md). Copied into a project word for word, never edited there.
+   The colours below are Midnight Blue, the default; theme.js sets them for the preset chosen,
+   and theme-early.js before the first frame. */
+
+/* === 1. The look ============================================================================ */
+
+:root {
+    /* Colour: theme.js derives every one of these from a background and an accent. */
+    --bg: #141414;
+    --surface-low: #1b1b1b;
+    --surface: #222222;
+    --surface-high: #2c2c2c;
+    --surface-variant: #353535;
+    --accent: #7da5ea;
+    --on-accent: #121721;
+    --text: #f2f2f2;
+    --text-muted: #a8a8a8;
+    --text-faint: #8a8a8a;
+    --outline: #8c8c8c;
+    --good: #63b98b;
+    --warn: #dba24a;
+    --danger: #e7928c;
+    /* A score's gold: a site's rating and its star (.hk-stat-lead), nothing else (H5, item 13). */
+    --score: #e8b84a;
+    /* White on a dark theme, black on a light one: hairlines and faint fills are it at a low opacity. */
+    --ink: 255 255 255;
+    /* Cover art behind words: dimmed on a dark theme; on a light one bright and faded (theme.js). */
+    --art-dim: 0.5;
+    --art-fade: 1;
+    --hairline: rgb(var(--ink) / 0.07);
+    --hairline-strong: rgb(var(--ink) / 0.12);
+    --hover: rgb(var(--ink) / 0.07);
+    /* The accent's tint: theme.js measures every floor on it (accentTint), so it is never stronger. */
+    --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+    /* A chosen chip under the pointer: its tint kept (a stronger one would fall below the floor), its edge the accent's. */
+    --accent-ring: color-mix(in srgb, var(--accent) 45%, transparent);
+    --shadow: 0 20px 50px rgb(0 0 0 / 0.45), 0 2px 8px rgb(0 0 0 / 0.3);
+
+    /* Type: the system font; figures of one width wherever they change (.hk-figures). */
+    --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+    --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+    --type-caption: 11px;   /* a badge, a count on an icon */
+    --type-small: 12px;     /* the grey line under a row, a tooltip */
+    --type-secondary: 13px; /* a row's second column, a menu */
+    --type-body: 14px;
+    --type-heading: 18px;   /* a section's heading, as Manhwara's: 1.44 under the title, 1.29 over a row's 14 */
+    --type-title: 26px;     /* a screen's title, as Manhwara's */
+    --type-large: 26px;     /* a dialog's title on a page of steps */
+    --type-figure: 34px;    /* the one large number on a page of figures */
+    --weight-regular: 400;
+    --weight-strong: 600;
+    --weight-title: 700;
+
+    /* Space: every gap and padding is one of these. */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 24px;
+    --space-6: 32px;
+    --space-7: 48px;
+
+    /* Radii: large cards, controls, small parts. */
+    --radius-large: 18px;
+    --radius: 12px;
+    --radius-small: 8px;
+    --radius-pill: 999px;
+
+    /* Sizes on the desktop. */
+    --control-height: 40px;
+    --control-small: 32px;   /* the small button, the small icon button, a control set in a row */
+    --icon-button-small: var(--control-small);
+    --icon-size: 20px;
+
+    /* Motion: one setting scales every duration; Off makes it 0 (theme.js, setMotion). */
+    --motion-scale: 1;
+    --motion-quick: calc(120ms * var(--motion-scale));
+    --motion: calc(240ms * var(--motion-scale));
+    --motion-slow: calc(400ms * var(--motion-scale));
+    --motion-open: calc(150ms * var(--motion-scale));   /* a menu or panel coming (H7, the owner's word 11-25) */
+    --motion-close: calc(120ms * var(--motion-scale));   /* a menu, panel or dialog leaving (H6, D5; 120 from H7) */
+    --motion-shimmer: calc(1600ms * var(--motion-scale));   /* the light passing over a placeholder (H7, D) */
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+
+    color-scheme: dark;
+}
+
+[data-motion="off"] *, [data-motion="off"] *::before, [data-motion="off"] *::after, [data-motion="off"] *::backdrop {
+    transition-duration: 0s !important; animation-duration: 0s !important; animation-iteration-count: 1 !important;
+}
+/* A kind switched off (theme.js, motionKinds; H7) stills its parts as Off does; the rest keep the
+   setting's scale. Slides: the marker, the words' colour and thickening and the icon's that go on
+   its time; the pointer's shade on one still eases (120). */
+[data-motion-off~="slides"] [data-hk-marked]::before,
+[data-motion-off~="slides"] :is(.hk-place-switch, .hk-tabs, .hk-rail-places, .hk-rail-foot, .hk-segmented[data-hk-marked]) > * .hk-icon { transition-duration: 0s !important; }
+[data-motion-off~="slides"] :is(.hk-place-switch, .hk-tabs, .hk-rail-places, .hk-rail-foot, .hk-segmented[data-hk-marked]) > * { transition: background var(--motion-quick) !important; }
+/* Fades: a menu or panel, a dialog and its dimming, the tooltip, the message, the selection bar,
+   the notice bar, a tick, a field's reason, a cycle button's words; the reset arrow keeps its
+   colours' ease. */
+[data-motion-off~="fades"] :is(:is(.hk-menu, .hk-popover)[popover], .hk-dialog, .hk-tooltip, .hk-message, hk-selection-bar, .hk-notice, .hk-field-error),
+[data-motion-off~="fades"] .hk-dialog::backdrop, [data-motion-off~="fades"] .hk-check :is(.hk-tick, .hk-some),
+[data-motion-off~="fades"] .hk-cycle hk-fit > span { transition-duration: 0s !important; }
+[data-motion-off~="fades"] .hk-reset { transition-property: background, color, border-color !important; }
+/* Unfolds: the sub-rows, their row's chevron, a long text. Loading: the placeholder shows still. */
+[data-motion-off~="unfolds"] :is(.hk-row-group, .hk-row-toggle > .hk-icon, hk-more > p) { transition-duration: 0s !important; }
+[data-motion-off~="loading"] .hk-waiting, [data-motion-off~="loading"] .hk-waiting::after { animation-duration: 0s !important; }
+
+*, *::before, *::after { box-sizing: border-box; }
+/* Hidden is hidden, whatever display a part's own rule gives it (a row a filter hides). */
+[hidden] { display: none !important; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: var(--weight-regular) var(--type-body)/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+/* The keyboard's ring, where a part has no focus look of its own: :where() gives it no weight, so a
+   field's own grey border (outline: 0) is not doubled by it. Focus put back (layers.js,
+   quietFocus) has none until a key is pressed. */
+:where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-hk-quiet]:focus-visible { outline: none; }
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { margin: 0; font-weight: var(--weight-title); }
+
+/* The scrollbar drawn in the theme, wherever the kit's own (hk-scroll) is not used. */
+html { scrollbar-color: var(--surface-variant) transparent; }
+
+.hk-icon { width: var(--icon-size); height: var(--icon-size); flex: none; display: block; }
+hk-icon { display: inline-flex; flex: none; }
+
+/* Figures of one width, wherever a number changes in place. */
+.hk-figures { font-variant-numeric: tabular-nums; }
+
+/* A screen's title is 650, Manhwara's, between the strong and the title weight; on two lines it
+   splits evenly (H5, item 13), so no word stands alone on the second. */
+.hk-title { font: 650 var(--type-title)/1.25 var(--font-display); text-wrap: balance; }
+.hk-heading { font-size: var(--type-heading); font-weight: var(--weight-strong); line-height: 1.3; }
+.hk-secondary { font-size: var(--type-secondary); color: var(--text-muted); }
+.hk-note { font-size: var(--type-small); color: var(--text-muted); }
+.hk-faint { color: var(--text-faint); }
+/* Full ink for the one line that moves among grey ones (the chapter downloading among those
+   waiting): after .hk-secondary and .hk-note, so it takes their colour and keeps their size. */
+.hk-ink { color: var(--text); }
+/* An icon in a line of words (Manhwara's lock before Early access; a sign in a grey line; H3) is
+   their size a step up, 15 beside 13 px and 14 beside 12, in their colour, 6 before them as in a
+   small button; its middle on their capitals' middle, so the line keeps its height. */
+:is(.hk-secondary, .hk-note) > .hk-icon { --hk-word-icon: 15px; display: inline-block; width: var(--hk-word-icon); height: var(--hk-word-icon);
+    margin-inline-end: 6px; vertical-align: calc(0.5cap - var(--hk-word-icon) / 2); }
+.hk-note > .hk-icon { --hk-word-icon: 14px; }
+.hk-figure { font: var(--weight-title) var(--type-figure)/1.1 var(--font-display); color: var(--accent); font-variant-numeric: tabular-nums; }
+
+.hk-card { background: var(--surface-low); border: 1px solid var(--hairline); border-radius: var(--radius-large); padding: var(--space-4); }
+
+/* === 2. Controls ============================================================================
+   A control's state is in its ARIA attributes (aria-checked, aria-pressed, aria-disabled), and
+   the styles read only those: a framework sets them itself, plain JavaScript through the hk-*
+   elements of controls.js. A chosen option is marked by colour and a faint shadow of its own
+   text, never a bolder face, which is wider and moves what is beside it. */
+
+.hk-button, .hk-icon-button, .hk-segmented > button, .hk-chip, .hk-answer, .hk-switch, .hk-check {
+    transition: background var(--motion) var(--ease), color var(--motion) var(--ease), border-color var(--motion) var(--ease), opacity var(--motion);
+}
+/* Greyed, never hidden: aria-disabled keeps it focusable and its tooltip says why (tooltip.js). */
+:is(.hk-button, .hk-icon-button, .hk-chip, .hk-answer, .hk-switch, .hk-check, .hk-pick-menu, .hk-segmented > button):is(:disabled, [aria-disabled="true"]) {
+    opacity: 0.38; cursor: default;
+}
+
+/* 7. A button with words, for an action. One filled accent button on a screen: .primary. */
+.hk-button {
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); flex: none;
+    height: var(--control-height); padding: 0 var(--space-4);
+    border: 0; border-radius: var(--radius);
+    background: var(--hk-raised-ground, var(--surface-high)); color: var(--text); font-size: var(--type-body); white-space: nowrap;
+}
+.hk-button:not(:disabled, [aria-disabled="true"]):hover { background: var(--hk-raised-hover, var(--surface-variant)); }
+.hk-button.primary { background: var(--accent); color: var(--on-accent); font-weight: var(--weight-strong); }
+.hk-button.primary:not(:disabled, [aria-disabled="true"]):hover { background: color-mix(in srgb, var(--accent) 88%, rgb(var(--ink))); }
+/* The small button, 32 high as a small icon button is, for the selection bar, a state line and a
+   notice bar and where it stands with them on one line; the kit's one small size (H3). */
+.hk-button.small { gap: 6px; height: var(--control-small); padding: 0 var(--space-3); border-radius: var(--radius-small); }
+.hk-button.small .hk-icon { width: 16px; height: 16px; }
+/* Any button as wide as its cell (.hk-fill): a progress button in a row's column, the main action
+   and the next one in a detail screen's first column (H5, item 12). */
+.hk-button.hk-fill { display: flex; width: 100%; }
+/* The progress button, a button that also says how far (Manhwara's continue button: a volume read,
+   a course done; H3): its words at its start, a badge and an icon at its end, the icon faint; along
+   its foot a line 2 high as long as --value (0–1), the faint grey at 60 %, the accent with .new.
+   At the small size its ends 12 and 8, as the status pill's. */
+.hk-button.hk-progress-button { position: relative; overflow: hidden; justify-content: flex-start; font-variant-numeric: tabular-nums; }
+.hk-button.hk-progress-button.small { padding: 0 var(--space-2) 0 var(--space-3); }
+.hk-progress-button > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
+.hk-progress-button > .hk-icon { color: var(--text-faint); }
+.hk-progress-button::after {
+    content: ""; position: absolute; inset-inline-start: 0; bottom: 0; height: 2px;
+    width: calc(clamp(0, var(--value, 0), 1) * 100%); background: var(--text-faint); opacity: 0.6;
+}
+.hk-progress-button.new::after { background: var(--accent); opacity: 1; }
+/* A quiet button, for a minor action beside others (Manhwara's Clear filters): its icon and words
+   muted, no ground but under the pointer (Atsumaru's), so it never looks like a link. */
+.hk-button.quiet { gap: 6px; padding: 0 10px; border-radius: var(--radius-small); background: none; color: var(--text-muted); }
+.hk-button.quiet:not(:disabled, [aria-disabled="true"]):hover { background: var(--hover); color: var(--text); }
+.hk-button.quiet .hk-icon { width: 14px; height: 14px; }
+/* In a heading's line (.hk-on-heading: a group's one action in a list in a layer): See all's size
+   and look there, at its own size, 32 high, 14 px; under the pointer the strong hairline and full
+   ink. */
+.hk-button.quiet.hk-on-heading { height: var(--control-small); }
+.hk-button.quiet.hk-on-heading:not(:disabled, [aria-disabled="true"]):hover { background: var(--hairline-strong); color: var(--text); }
+/* A flat button, for a bar that is itself a raised surface (the selection bar): no ground but under
+   the pointer, its words in ink, so a row of them reads as the bar's own. */
+.hk-button.flat { background: transparent; }
+.hk-button.flat:not(:disabled, [aria-disabled="true"]):hover { background: var(--hover); }
+/* A tinted button, for a line on a tint of its own (a notice bar, a .warn state line): that tint over
+   its own ground, so it stands from the line as a button does from the page; the grey alone stood
+   from the notice's tint at 1.01:1, darker than the amber line at 1.04:1. --hk-button-tint is the
+   colour and its share, the accent's 12 % unless the line says. */
+.hk-button.tint { background: color-mix(in srgb, var(--hk-button-tint, var(--accent) 12%), var(--surface-high)); }
+.hk-button.tint:not(:disabled, [aria-disabled="true"]):hover { background: color-mix(in srgb, var(--hk-button-tint, var(--accent) 12%), var(--surface-variant)); }
+.hk-button.danger { color: var(--danger); }
+.hk-button.danger.primary { background: var(--danger); color: var(--on-accent); }
+/* A flat danger button (the selection bar's Delete; H6): the danger red's tint under the pointer. */
+.hk-button.flat.danger:not(:disabled, [aria-disabled="true"]):hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.hk-button .hk-icon { width: 18px; height: 18px; }
+/* An action in running text (Manhwara's Log in at the foot of its Downloads; H3): a button in the
+   sentence, the accent and 600, no ground or padding, the line's own height, underlined under the
+   pointer as a link is. The accent makes it read as one; the weight says it acts here rather than
+   going somewhere. */
+.hk-button.inline { height: auto; padding: 0; border-radius: 0; background: none; color: var(--accent); font-size: inherit; font-weight: var(--weight-strong); }
+.hk-button.inline:not(:disabled, [aria-disabled="true"]):hover { background: none; text-decoration: underline; text-underline-offset: 3px; }
+
+/* 8. An icon button, for a frequent action on a row; its aria-label is its tooltip. */
+.hk-icon-button {
+    display: inline-grid; place-items: center; flex: none;
+    width: var(--control-height); height: var(--control-height); padding: 0;
+    border: 0; border-radius: var(--radius); background: transparent; color: var(--text-muted);
+}
+.hk-icon-button:not(:disabled, [aria-disabled="true"]):hover { background: var(--hover); color: var(--text); }
+.hk-icon-button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.hk-icon-button.small { width: var(--icon-button-small); height: var(--icon-button-small); border-radius: var(--radius-small); }
+.hk-icon-button.small .hk-icon { width: 18px; height: 18px; }
+/* Lit as under the pointer while the screen it leads to is shown or what it opens is open (a top
+   bar's icons, a row's ⋮ while its menu is out). A toggle's aria-expanded (a row's sub-rows) is no
+   opener's: it has no aria-haspopup and stays unlit. */
+.hk-icon-button:is([aria-current="page"], [aria-haspopup][aria-expanded="true"]) { background: var(--hover); color: var(--text); }
+/* A round icon button on the raised ground, its icon 14 in the muted grey, full ink under the
+   pointer: one standing in the place of what it gives way to, so it must read as a button there
+   (a row's end giving way, .small.round). */
+.hk-icon-button.round { border-radius: var(--radius-pill); background: var(--surface-variant); }
+.hk-icon-button.round .hk-icon { width: 14px; height: 14px; }
+.hk-icon-button.round:not(:disabled, [aria-disabled="true"]):hover { background: var(--surface-variant); color: var(--text); }
+.hk-icon-button.danger:not(:disabled, [aria-disabled="true"]):hover { color: var(--danger); }
+
+/* 9. A link goes somewhere, in the accent among grey words too; one that leaves the app has the
+   leaves-app sign after it. */
+.hk-link { color: var(--accent); text-decoration: none; display: inline-flex; align-items: center; gap: var(--space-1); }
+.hk-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.hk-link .hk-icon { width: 14px; height: 14px; }
+
+/* See all (H5, item 6), the one link not in the accent (rule 9): it borrows the quiet button's
+   look, a page of shelves with eight accent words having been too many (the owner's). Still a real
+   link, <a href>. The muted grey, › 14 after the words, 4 apart, no underline; under the pointer the
+   strong hairline and full ink. At its own size, a shelf's end: 32 high, padding 0 8 0 12, radius
+   8, 14 px, as in a group's heading line in a layer; at a list's foot (.hk-in-foot) the whole
+   width, 40 high, its words in the middle, 13 px 600, no padding or radius. One act, one look in
+   every place. */
+.hk-see-all {
+    display: inline-flex; align-items: center; gap: var(--space-1); height: 32px; padding: 0 var(--space-2) 0 var(--space-3);
+    border-radius: var(--radius-small); color: var(--text-muted); font-size: var(--type-body); white-space: nowrap; text-decoration: none;
+}
+.hk-see-all > .hk-icon { width: 14px; height: 14px; }
+.hk-see-all:hover { background: var(--hairline-strong); color: var(--text); text-decoration: none; }
+.hk-see-all.hk-in-foot { display: flex; justify-content: center; height: 40px; padding: 0; border-radius: 0; font-size: var(--type-secondary); font-weight: var(--weight-strong); }
+
+/* 3. A row of pills: one of as many short choices as fit a line, all in sight. Every pill one
+   width, the longest's; with .hk-own-widths each its own word's. The chosen one is grey, a lighter
+   surface — one of them is chosen, nothing to act on. Never narrower than its words: where the line
+   has less room the row runs over it, its pills never over each other. In the body's type wherever
+   it stands. */
+.hk-segmented {
+    display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 3px; min-width: max-content;
+    border-radius: var(--radius); background: var(--hk-pills-ground, var(--surface-low)); border: 1px solid var(--hairline); font-size: var(--type-body);
+}
+.hk-segmented.hk-own-widths { grid-auto-columns: auto; }
+.hk-segmented > button {
+    height: 32px; padding: 0 var(--space-3); min-width: 0;
+    border: 0; border-radius: 9px; background: transparent; color: var(--text-muted); white-space: nowrap;
+}
+.hk-segmented > button:hover { color: var(--text); }
+.hk-segmented > button[aria-checked="true"] { background: var(--surface-variant); color: var(--text); text-shadow: 0 0 0.6px currentColor; box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); }
+/* Or apart (.hk-apart, Manhwara's library): each pill on its own, each its word's width, no ground
+   under the row; only the chosen one has a ground, a lighter surface with a faint edge. */
+.hk-segmented.hk-apart { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); min-width: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+.hk-segmented.hk-apart > button { height: 34px; padding: 0 var(--space-3); border: 1px solid transparent; border-radius: var(--radius-pill); }
+.hk-segmented.hk-apart > button:hover { background: var(--hairline); }
+.hk-segmented.hk-apart > button[aria-checked="true"] { background: var(--surface-high); border-color: var(--hairline-strong); box-shadow: none; }
+/* Or icons alone (.hk-icons, a list's view switch in Manhwara's library): each 34 × 30, its icon 18,
+   its aria-label its tooltip; the chosen one a lighter surface, no shadow. */
+.hk-segmented.hk-icons > button { display: grid; place-items: center; width: 34px; height: 30px; padding: 0; }
+.hk-segmented.hk-icons > button[aria-checked="true"] { box-shadow: none; }
+.hk-segmented.hk-icons .hk-icon { width: 18px; height: 18px; }
+/* At the end of the heading's line, on the middle of the pills beside it: it takes no more of the
+   line's height than they do (34 of its 38), so the line is theirs and it is centred in it. */
+.hk-list-top.hk-one-line > .hk-end { margin-left: auto; align-self: center; }
+.hk-list-top.hk-one-line:has(> .hk-segmented.hk-apart) > .hk-segmented.hk-end { margin-block: -2px; }
+/* The marker that slides (H7, chikari's D10; marker.js): in pills joined in one bar, the top bar's
+   places, upright tabs and the rail's places, the chosen one's ground is one block under the group
+   (data-hk-marked, its place in --hk-marker-*), sliding to the next chosen on the marker's time,
+   the one chosen standing clear on it. The words' colour and thickening and the icon's colour change
+   on the same time: an icon without its own snapped from the accent to the tab's ink and then went
+   grey (the owner saw it flicker, 11-24). The rail's places and its foot are each a group: only
+   what stands next to each other slides (the owner, 11-24). The pointer's shade under a place
+   or tab eases in and out (120, as a row's): it had snapped, the colour change felt abrupt (the
+   owner, 11-24), in a group with none chosen too (the rail's places while its foot's is shown);
+   the one chosen goes clear at once, the block coming under it. Without marker.js each keeps its
+   own ground. */
+:is(.hk-segmented:not(.hk-apart), .hk-place-switch, .hk-tabs, .hk-rail-places, .hk-rail-foot) { position: relative; isolation: isolate; }
+[data-hk-marked]::before {
+    content: ''; position: absolute; z-index: -1; left: 0; top: 0; pointer-events: none;
+    width: var(--hk-marker-w); height: var(--hk-marker-h); translate: var(--hk-marker-x) var(--hk-marker-y);
+    transition: translate var(--motion) var(--ease), width var(--motion) var(--ease), height var(--motion) var(--ease);
+}
+[data-hk-marked][data-hk-still]::before { transition: none; }
+.hk-segmented[data-hk-marked]::before { border-radius: 9px; background: var(--surface-variant); box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); }
+.hk-segmented.hk-icons[data-hk-marked]::before { box-shadow: none; }
+.hk-place-switch[data-hk-marked]::before { border-radius: var(--radius-pill); background: var(--surface-variant); box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); }
+.hk-tabs[data-hk-marked]::before { border-radius: var(--radius-small); background: var(--surface-high); }
+:is(.hk-rail-places, .hk-rail-foot)[data-hk-marked]::before { border-radius: var(--radius); background: var(--surface-high); }
+.hk-segmented[data-hk-marked] > button[aria-checked="true"], .hk-place-switch[data-hk-marked] > a[aria-current="page"],
+.hk-tabs[data-hk-marked] > .hk-tab[aria-current="page"], :is(.hk-rail-places, .hk-rail-foot)[data-hk-marked] > .hk-place[aria-current="page"] { background: transparent; box-shadow: none; transition-property: color, text-shadow, opacity; }
+:is(.hk-segmented[data-hk-marked], .hk-place-switch, .hk-tabs, .hk-rail-places, .hk-rail-foot) > * {
+    transition: color var(--motion) var(--ease), text-shadow var(--motion) var(--ease), opacity var(--motion), background var(--motion-quick);
+}
+:is(.hk-segmented[data-hk-marked], .hk-place-switch, .hk-tabs, .hk-rail-places, .hk-rail-foot) > * .hk-icon { transition: color var(--motion) var(--ease); }
+
+/* A place picker (hk-place, H4; Manhwara's reader panel): where a thing stands on the screen, one of
+   six small screens in a grid of three, 6 apart, each 40 high, radius 8, the strong hairline; a mark
+   14 × 5 in the faint grey at its place, 7 from the top or bottom, 8 from the sides, the centred ones
+   in the middle. Under the pointer the grey shade; the chosen one the accent's edge over its tint,
+   its mark in the accent: the mark is what is being placed. */
+hk-place { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; min-width: 0; font-size: var(--type-body); }
+hk-place > button {
+    position: relative; height: 40px; padding: 0;
+    border: 1px solid var(--hairline-strong); border-radius: var(--radius-small); background: transparent;
+    transition: background var(--motion) var(--ease), border-color var(--motion) var(--ease);
+}
+hk-place > button:hover { background: var(--hover); }
+hk-place > button > span { position: absolute; width: 14px; height: 5px; border-radius: 3px; background: var(--text-faint); transition: background var(--motion) var(--ease); }
+hk-place > button[data-value^="t"] > span { top: 7px; }
+hk-place > button[data-value^="b"] > span { bottom: 7px; }
+hk-place > button[data-value$="l"] > span { left: 8px; }
+hk-place > button[data-value$="c"] > span { left: calc(50% - 7px); }
+hk-place > button[data-value$="r"] > span { right: 8px; }
+hk-place > button[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+hk-place > button[aria-checked="true"] > span { background: var(--accent); }
+
+/* The theme picker (hk-themes, H5 item 17; Manhwara's Settings › Themes): cards 168 at least, 12
+   apart, each 117 high, padding 12, radius 12, 10 between its lines, drawn in its own theme's
+   colours (--hk-theme-*, set by controls.js from paletteOf): its ground, its strong hairline, its
+   name 13 px 700 in its accent; a small screen, a cover 26 × 36 radius 4 beside two lines 6 high,
+   the second 60 % and muted; two pills 34 × 14, its accent and its raised surface. The theme on:
+   2 px of the app's accent (its border and a 1 px ring), the tick 16 at the pills' end in the
+   card's accent. Under the pointer its border muted grey (the owner's, 2026-11-22): never the
+   hover's shade, which would change the colours it shows. */
+hk-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--space-3); min-width: 0; }
+hk-themes > button {
+    display: flex; flex-direction: column; gap: 10px; min-width: 0; height: 117px; padding: var(--space-3); text-align: left;
+    border: 1px solid rgb(var(--hk-theme-ink) / 0.12); border-radius: var(--radius); background: var(--hk-theme-bg); color: var(--hk-theme-text);
+    transition: border-color var(--motion) var(--ease), box-shadow var(--motion) var(--ease);
+}
+hk-themes > button:not([aria-checked="true"]):hover { border-color: var(--text-muted); }
+hk-themes > button[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.hk-themes-name { overflow: hidden; color: var(--hk-theme-accent); font-size: var(--type-secondary); font-weight: var(--weight-title); line-height: 19px; white-space: nowrap; text-overflow: ellipsis; }
+.hk-themes-screen { display: flex; gap: var(--space-2); align-items: center; }
+.hk-themes-cover { flex: none; width: 26px; height: 36px; border-radius: 4px; background: var(--hk-theme-raised); }
+.hk-themes-lines { display: flex; flex: 1; flex-direction: column; gap: 6px; }
+.hk-themes-lines > span { height: 6px; border-radius: 3px; background: var(--hk-theme-text); opacity: 0.85; }
+.hk-themes-lines > span + span { width: 60%; background: var(--hk-theme-muted); }
+.hk-themes-pills { display: flex; gap: 6px; align-items: center; height: 16px; }
+.hk-themes-pills > span { width: 34px; height: 14px; border-radius: 7px; background: var(--hk-theme-raised); }
+.hk-themes-pills > span:first-child { background: var(--hk-theme-accent); }
+.hk-themes-pills > .hk-icon { width: 16px; height: 16px; margin-left: auto; color: var(--hk-theme-accent); stroke-width: 2.6; visibility: hidden; }
+hk-themes > button[aria-checked="true"] .hk-themes-pills > .hk-icon { visibility: visible; }
+
+/* A stepper (hk-stepper, H4; Manhwara's chapter card): ‹ and › the icon buttons, 40, greyed at the
+   kit's 38 % with no step that way; 6 between them and the middle, a button the whole width, 52 high
+   with two lines (the heading 14 px 600 over its line 12 px in the muted grey) or 40 with one, radius
+   12, padding 0 12 0 14, on --surface (Manhwara's black at 28 % over its card comes to the same),
+   --surface-low under the pointer and while open, so it stands on a raised card (--surface-high, as
+   the reader panel's): on a .hk-card that shade is the card's own; where it opens a list ⌄ 18 at its
+   end, turning ⌃.
+   Open: 10 under it the pill search field, 8 under that the list, 260 high at most in its own scroll
+   (the bar's 14 kept clear); rows 36, their words centred, padding 6 10, radius 8, the number 14 px 600 in 42 at least, 12
+   after it the name in the muted grey; the current row shaded by the menu's rule; nothing found,
+   centred in the faint grey. A row off screen is not laid out (content-visibility), so thousands of
+   rows open as fast as a few. */
+/* Its width is its place's, never its words': a long name is cut, not widening a column (contain). */
+hk-stepper { display: block; min-width: 0; contain: inline-size; }
+.hk-stepper-row { display: flex; align-items: center; gap: 6px; }
+.hk-stepper-middle {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); height: var(--control-height); padding: 0 var(--space-3) 0 14px;
+    border: 0; border-radius: var(--radius); background: var(--surface); color: var(--text); text-align: left;
+    transition: background var(--motion) var(--ease);
+}
+.hk-stepper-middle.hk-two-lines { height: 52px; }
+.hk-stepper-middle:is(:hover, [aria-expanded="true"]) { background: var(--surface-low); }
+.hk-stepper-words { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.hk-stepper-words > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hk-stepper-heading { font-size: var(--type-body); font-weight: var(--weight-strong); }
+.hk-stepper-line { font-size: var(--type-small); color: var(--text-muted); }
+.hk-stepper-middle > .hk-icon { width: 18px; height: 18px; color: var(--text-muted); transition: transform var(--motion) var(--ease); }
+.hk-stepper-middle:not(.hk-opens) > .hk-icon { display: none; }
+.hk-stepper-middle[aria-expanded="true"] > .hk-icon { transform: rotate(180deg); }
+.hk-stepper-box { display: flex; flex-direction: column; gap: var(--space-2); margin-top: 10px; }
+.hk-stepper-box > .hk-scroll { max-height: 260px; }
+.hk-stepper-list { display: flex; flex-direction: column; padding-right: 14px; }
+.hk-stepper-list > button {
+    display: flex; align-items: center; gap: var(--space-3); flex: none; min-height: 36px; padding: 6px 10px;
+    border: 0; border-radius: var(--radius-small); background: transparent; color: var(--text); text-align: left; outline: 0;
+    /* Its words centred in its height, the number and the name level as both are 14 px (the owner,
+       2026-11-23, item 13e: by their baseline a row taller than its line held them at its top, the
+       digits 12.6 under its top and 16.4 over its foot). */
+    /* The size a row not laid out is taken at is its content box's: 36 less the padding, so the
+       list is as long before its rows are drawn as after, and the current row centred on opening
+       stays there (item 13c; at 36 each such row took 48). */
+    content-visibility: auto; contain-intrinsic-size: auto 24px;
+}
+.hk-stepper-list > button:is(:hover, :focus-visible, [data-hk-chosen]) { background: var(--hover); }
+.hk-stepper-list > button:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.hk-stepper-list > button[aria-current="true"] { background: var(--hairline-strong); text-shadow: 0 0 0.6px currentColor; }
+.hk-stepper-list > button[aria-current="true"]:is(:hover, :focus-visible, [data-hk-chosen]) { background: rgb(var(--ink) / 0.16); color: rgb(var(--ink)); }
+
+/* The key editor (hk-keys, H4; Manhwara's keyboard shortcuts, in a wide dialog with a title and ×):
+   the rows in a box, as the kit's list in a box (--surface-low, radius 12), 44 high with a hairline
+   between, the action 14 px in the muted grey at the start, its keys at the end, 6 apart. A key a
+   cap 32 high on --surface-high, a 1 px hairline with 2 at its foot, radius 8: its key 12 px 600 in
+   34 at least, padding 0 8, the hairline under the pointer; a × 22 wide behind a hairline, its icon
+   12 in the faint grey, full ink over the hairline under the pointer. Under `most` keys a + 32 × 32,
+   its border dashed. Listening, the cap says Press a key… in the accent with an accent border. The
+   note under the rows 13 px in the accent on its tint, radius 8, padding 8 12, 12 under them. */
+hk-keys { display: grid; gap: var(--space-3); }
+.hk-keys-list { border-radius: var(--radius); background: var(--surface-low); }
+.hk-keys-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-2) 0 var(--space-3); }
+.hk-keys-row + .hk-keys-row { border-top: 1px solid var(--hairline); }
+.hk-keys-action { min-width: 0; font-size: var(--type-body); color: var(--text-muted); }
+.hk-keys-caps { display: flex; flex: none; align-items: center; gap: 6px; }
+.hk-key {
+    display: inline-flex; align-items: stretch; height: 32px; border: 1px solid var(--hairline-strong); border-bottom-width: 2px;
+    border-radius: var(--radius-small); background: var(--surface-high); transition: border-color var(--motion-quick);
+}
+.hk-key > button { border: 0; background: transparent; transition: background var(--motion-quick), color var(--motion-quick); }
+.hk-key-main {
+    min-width: 34px; padding: 0 var(--space-2); border-radius: 7px 0 0 7px; color: var(--text);
+    font-size: var(--type-small); font-weight: var(--weight-strong); white-space: nowrap;
+}
+.hk-key-remove { display: grid; place-items: center; width: 22px; padding: 0; border-left: 1px solid var(--hairline) !important; border-radius: 0 7px 7px 0; color: var(--text-faint); }
+.hk-key-remove > .hk-icon { width: 12px; height: 12px; }
+.hk-key > button:hover { background: var(--hairline-strong); }
+.hk-key-remove:hover { color: var(--text); }
+.hk-key-add {
+    display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0; border: 1px dashed var(--hairline-strong);
+    border-radius: var(--radius-small); background: transparent; color: var(--text-faint); font-size: var(--type-small); font-weight: var(--weight-strong);
+    transition: border-color var(--motion-quick), color var(--motion-quick);
+}
+.hk-key-add > .hk-icon { width: 14px; height: 14px; }
+.hk-key-add:hover { border-color: var(--text-faint); color: var(--text); }
+.hk-key.hk-listening, .hk-key-add.hk-listening { border-color: var(--accent); }
+.hk-key.hk-listening > .hk-key-main, .hk-key-add.hk-listening { color: var(--accent); }
+.hk-key-add.hk-listening { border-style: solid; padding: 0 var(--space-2); }
+.hk-keys-note { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-small); background: var(--accent-soft); color: var(--accent); font-size: var(--type-secondary); }
+.hk-stepper-number { flex: none; min-width: 42px; font-weight: var(--weight-strong); }
+.hk-stepper-name { min-width: 0; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hk-stepper-empty { margin: 0; padding: var(--space-3); color: var(--text-faint); text-align: center; }
+/* A pill may carry a swatch of colour before its word (--hk-swatch, set on the pill) and a count
+   after it, faint, on the word's baseline. The count keeps room for --hk-count-digits figures (two
+   unless the list says more), so a pill keeps its width while its count changes. */
+.hk-swatch {
+    display: inline-block; width: 8px; height: 8px; margin-inline-end: var(--space-2); border-radius: 50%;
+    background: var(--hk-swatch, var(--text-faint)); vertical-align: calc(0.35em - 4px);
+}
+.hk-count {
+    display: inline-block; min-width: calc(var(--hk-count-digits, 2) * 1ch); margin-inline-start: var(--space-2); text-align: start;
+    font-size: var(--type-small); font-weight: var(--weight-regular); color: var(--text-faint); font-variant-numeric: tabular-nums;
+}
+
+/* 4. A cycle button: names the mode on, with the swap sign; a press switches. As wide as its longest mode. */
+.hk-cycle .hk-icon { color: var(--text-muted); }
+/* Its words cross-fade in --motion-quick as the mode changes (H7, B): hk-fit keeps its words and
+   moves which one shows. */
+.hk-cycle hk-fit > span { transition: opacity var(--motion-quick), visibility var(--motion-quick); }
+.hk-cycle hk-fit > span:not(.hk-fit-shown) { opacity: 0; }
+
+/* 5. Chips: any number of a set. A chosen one is coloured, never wider. */
+.hk-chips { display: flex; flex-wrap: wrap; gap: 6px; font-size: var(--type-body); }
+.hk-chip {
+    display: inline-flex; align-items: center; gap: var(--space-1); height: 32px; padding: 0 var(--space-3);
+    border-radius: var(--radius-pill); border: 1px solid var(--hairline-strong); background: transparent; color: var(--text-muted);
+}
+.hk-chip:not(:disabled, [aria-disabled="true"]):hover { color: var(--text); background: var(--hover); }
+.hk-chip[aria-pressed="true"] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.hk-chip[aria-pressed="true"]:not(:disabled, [aria-disabled="true"]):hover { background: var(--accent-soft); border-color: var(--accent-ring); color: var(--accent); }
+/* Chips whose choosing removes the thing (hk-chips.danger; H4): chosen, the danger red's tint and
+   words, never the accent's; under the pointer the tint kept, its edge the red's. */
+.hk-chips.danger > .hk-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.hk-chips.danger > .hk-chip[aria-pressed="true"]:not(:disabled, [aria-disabled="true"]):hover { background: color-mix(in srgb, var(--danger) 14%, transparent); border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
+/* A chip with a picture and a tick (H4): its tick box 20 first (hk-chips draws it), then the picture
+   20 × 26 radius 4, then its title cut with …; 8 apart, padding 0 12 0 8, 280 at most. The box is
+   the tick box in a control (.hk-in-control), following the chip whatever the chip's tint. */
+.hk-chip:has(> .hk-picture) { gap: var(--space-2); max-width: 280px; padding: 0 var(--space-3) 0 var(--space-2); }
+.hk-chip > .hk-picture { width: 20px; height: 26px; border-radius: 4px; }
+.hk-chip > .hk-picture ~ span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A chip that opens a menu (data-menu; an hk-filter's): its words (.hk-chip-text) cut with …, then
+   the ⌄ 14, at its two ends 8 apart. Chosen with no toggle in it (.hk-chosen: a filter set), the
+   chosen look, its ⌄'s room left to the × that stands there. The icon alone (.hk-icon-only: More):
+   no padding, the icon 16 in the middle. */
+.hk-chip[data-menu] { justify-content: space-between; gap: var(--space-2); }
+.hk-chip > .hk-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hk-chip[data-menu] > .hk-icon { flex: none; width: 14px; height: 14px; }
+.hk-chip.hk-chosen { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.hk-chip.hk-chosen:not(:disabled):hover { background: var(--accent-soft); border-color: var(--accent-ring); color: var(--accent); }
+.hk-chip[data-menu].hk-chosen > .hk-icon { visibility: hidden; }
+.hk-chip.hk-icon-only { justify-content: center; padding: 0; }
+.hk-chip.hk-icon-only > .hk-icon { width: 16px; height: 16px; }
+
+/* A custom element is inline unless told otherwise: on a line of text, what it holds would sit on
+   that line's baseline instead of on the middle of the row it stands in. */
+hk-switch, hk-cycle, hk-reset { display: inline-flex; align-items: center; flex: none; vertical-align: middle; }
+
+/* 2. A switch: a setting on or off, applying at once. */
+.hk-switch {
+    position: relative; width: 40px; height: 24px; flex: none; padding: 0;
+    border: 0; border-radius: var(--radius-pill); background: var(--surface-variant);
+}
+.hk-switch::after {
+    content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
+    border-radius: 50%; background: var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+    transition: transform var(--motion) var(--ease);
+}
+.hk-switch[aria-checked="true"] { background: var(--accent); }
+.hk-switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on-accent); }
+
+/* 1. A tick box: picking several rows, or several of a set in one answer. */
+.hk-check {
+    display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; flex: none;
+    border: 1.5px solid var(--outline); border-radius: 6px; background: transparent; color: var(--on-accent);
+}
+/* Its options, before its own states, so its own edge under the pointer still shows on it. In a
+   control (.hk-in-control: a chip with a picture, the control a press anywhere on ticks): the box
+   shows the state of what holds it, its edge in ink under the pointer with it, ticked in the accent
+   while it is pressed. */
+:not([aria-pressed="true"], :disabled, [aria-disabled="true"]):hover > .hk-check.hk-in-control { border-color: var(--text); }
+[aria-pressed="true"] > .hk-check.hk-in-control { border-color: var(--accent); background: var(--accent); }
+[aria-pressed="true"] > .hk-check.hk-in-control > .hk-tick { opacity: 1; scale: 1; transition: opacity var(--motion-quick), scale var(--motion-quick) var(--ease); }
+/* Beside a heading (.hk-on-heading: a group's pick-all), in a line set on the baseline: on the
+   heading's letters, its foot on that baseline raised by its half less half the heading's capitals
+   (cap, in the heading's size). */
+.hk-check.hk-on-heading { font-size: var(--type-heading); translate: 0 calc(10px - 0.5cap); }
+.hk-check:not(:disabled, [aria-disabled="true"]):hover { border-color: var(--text); }
+.hk-check:is([aria-checked="true"], [aria-checked="mixed"]) { border-color: var(--accent); background: var(--accent); }
+.hk-check { position: relative; }
+.hk-check .hk-icon { position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; stroke-width: 3; }
+/* Its tick, or the dash of some, grows in from 0.6 in --motion-quick as the box is ticked, and goes
+   at once (H7, B). Both stand in its middle, out of its flow so its baseline is its own edge ticked
+   or not, unseen while not theirs, so a box drawn again ticked shows its tick still: only a change
+   of state moves it. */
+.hk-check :is(.hk-tick, .hk-some) { opacity: 0; scale: 0.6; }
+.hk-check[aria-checked="true"] .hk-tick, .hk-check[aria-checked="mixed"] .hk-some {
+    opacity: 1; scale: 1; transition: opacity var(--motion-quick), scale var(--motion-quick) var(--ease);
+}
+/* On a picture (.hk-on-picture: a cover's): a dark ground and a white edge, so it reads on any art,
+   its edge in ink under the pointer; ticked, the accent, under the pointer too. */
+.hk-check.hk-on-picture { background: rgb(0 0 0 / 0.45); border-color: rgb(255 255 255 / 0.7); }
+.hk-check.hk-on-picture:is([aria-checked="true"], [aria-checked="mixed"]) { background: var(--accent); border-color: var(--accent); }
+
+/* 10. A slider: its value beside it, typed on a click; the reset arrow's place is kept either way.
+   Set in by --hk-slider-inset (padding, 0). Bare (bare): the track alone, no value box and no reset
+   arrow, where something beside it says the value and clears it (a facet of one's own). In the
+   body's type wherever it stands. */
+hk-slider { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--hk-slider-inset, 0); font-size: var(--type-body); }
+hk-slider[bare] > :is(hk-reset, .hk-slider-room) { display: none; }
+hk-slider input[type="range"] { flex: 1; min-width: 80px; height: 24px; margin: 0; background: transparent; appearance: none; -webkit-appearance: none; cursor: pointer; }
+hk-slider input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px; border-radius: var(--radius-pill);
+    background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--surface-variant) var(--fill, 0%));
+}
+hk-slider input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%;
+    background: var(--text); box-shadow: 0 1px 4px rgb(0 0 0 / 0.5); transition: transform var(--motion-quick);
+}
+hk-slider input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.15); }
+hk-slider input[type="range"]::-moz-range-track { height: 4px; border-radius: var(--radius-pill); background: var(--surface-variant); }
+hk-slider input[type="range"]::-moz-range-progress { height: 4px; border-radius: var(--radius-pill); background: var(--accent); }
+hk-slider input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--text); }
+/* The mark at the default (mark): a line 2 × 10 across the track, the track over its middle and the
+   thumb over it all at the default. On the range's own ground, where the thumb's middle runs from 8 to
+   the width less 8; a percentage here is of the width less the line's 2, hence 7 and 14. */
+hk-slider[mark][default] input[type="range"] {
+    background: linear-gradient(var(--text-faint), var(--text-faint)) no-repeat calc(7px + (100% - 14px) * var(--hk-mark, 0)) 50% / 2px 10px;
+}
+/* The value's room: as wide as the longest it can show (each a hidden line in the same cell), 64 at least. */
+hk-slider .hk-slider-room {
+    flex: none; display: inline-grid; min-width: var(--value-width, 64px);
+    font-size: var(--type-secondary); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+hk-slider .hk-slider-room > * { grid-area: 1 / 1; padding: 0 var(--space-2); border: 1px solid transparent; }
+hk-slider .hk-slider-room > :not(.hk-slider-value) { height: 0; visibility: hidden; }
+hk-slider .hk-slider-value {
+    height: 28px; text-align: right; border-radius: var(--radius-small); background: transparent; outline: 0;
+    color: var(--text-muted); cursor: text;
+}
+/* A slider of stops: its value shown, not typed. */
+hk-slider span.hk-slider-value { display: flex; align-items: center; justify-content: end; cursor: default; }
+hk-slider input.hk-slider-value:hover { border-color: var(--hairline-strong); }
+hk-slider input.hk-slider-value:focus { border-color: var(--accent); background: var(--surface-high); color: var(--text); }
+/* The reset arrow (hk-reset): away, it keeps its place; it comes and goes in a fade of
+   --motion-quick (H7, B). */
+.hk-reset {
+    transition: background var(--motion) var(--ease), color var(--motion) var(--ease), border-color var(--motion) var(--ease),
+        opacity var(--motion-quick), visibility var(--motion-quick);
+}
+.hk-reset.away { visibility: hidden; opacity: 0; }
+
+/* A setting's row: its label (and at most one grey line) at the start, its reset arrow and control at the end. */
+.hk-setting-row { display: flex; align-items: center; gap: var(--space-2); min-height: 48px; }
+.hk-setting-row > .hk-setting-label { flex: 1; min-width: 0; display: grid; gap: 2px; }
+/* At a list's foot (.hk-in-foot: the app's setting under a list in a layer): no least height, 13 px
+   in the muted grey, 12 over it, 16 at its sides, 8 under; after a link, a hairline of its own over it. */
+.hk-setting-row.hk-in-foot { min-height: 0; padding: 12px 16px 8px; font-size: var(--type-secondary); color: var(--text-muted); }
+.hk-setting-row.hk-in-foot:not(:first-child) { border-top: 1px solid var(--hairline); }
+/* Stacked (.hk-stacked, H4; Manhwara's reader panel): the name 13 px in the muted grey, at its line's
+   end the value in words in the faint grey (.hk-setting-value, where there is one: 1.2 GB kept now)
+   and after it the reset arrow; 8 under them the control at the whole width (pills, a slider, chips,
+   the place picker), in the body's type, its own.
+   The control is set left, so the arrow comes after it, on the line above, as nothing fits beside a
+   control at the whole width. The arrow takes no more of its line than the name does, so the control
+   stands 8 under the words. */
+.hk-setting-row.hk-stacked { flex-wrap: wrap; min-height: 0; font-size: var(--type-secondary); }
+.hk-stacked > .hk-setting-label { display: block; color: var(--text-muted); }
+.hk-stacked > .hk-setting-value { color: var(--text-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hk-stacked > hk-reset { margin-block: calc((1lh - var(--control-small)) / 2); }
+.hk-stacked > :not(.hk-setting-label, .hk-setting-value, hk-reset) { flex: 1 0 100%; min-width: 0; }
+/* A group of settings (.hk-setting-group, H5, item 16; Manhwara's Settings box), a part: its rows
+   under its heading, padding 18 20, 12 corners; the heading (.hk-setting-group-head) 13 px 600, an
+   icon 16 in the accent 8 before it, 16 under it; the rows 16 apart, no hairline between them. Its
+   ground the low surface on a page; in a panel (.hk-in-layer, the reader panel's cards) the high
+   one. On the low surface the pills' bar stands one step up (the owner's, 2026-11-22), as it
+   stands one above the page; in a panel it keeps the low one, darker than its card. A field
+   likewise: on the low surface one step up, on the middle one, its focus one more, on the high one
+   (the owner's, 2026-11-22: in the box's own ground its outline alone showed); in a panel the
+   kit's own, the low one and the middle with focus. */
+.hk-setting-group {
+    display: flex; flex-direction: column; gap: var(--space-4); padding: 18px 20px; border-radius: var(--radius);
+    background: var(--surface-low); --hk-pills-ground: var(--surface); --hk-field-ground: var(--surface); --hk-field-focus: var(--surface-high);
+}
+.hk-setting-group.hk-in-layer { background: var(--surface-high); --hk-pills-ground: var(--surface-low); --hk-field-ground: var(--surface-low); --hk-field-focus: var(--surface); }
+.hk-setting-group-head { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--type-secondary); font-weight: var(--weight-strong); }
+.hk-setting-group-head > .hk-icon { flex: none; width: 16px; height: 16px; color: var(--accent); }
+/* A list in a group (H5, item 19; Manhwara's Home shelves, each with a handle and a switch): its
+   rows on the group's ground, with no box or head row of their own. The group hands it rows of 48,
+   a setting row's least, and the faint ink under the pointer, as a box's rows have it (a page
+   list's hover is the low surface, the group's own ground). It reaches into the group's padding
+   by the rows' own, 12 at its start and 8 at its end, so what a row holds starts on the heading's
+   line and its switch ends with the setting rows'. A row switched off keeps its place and its
+   handle: the app keeps the order and which are off apart. A line between its rows, none over
+   the first: with no head row it would be a line under the group's heading, which no group has
+   (the owner's, 2026-11-23). */
+.hk-setting-group > .hk-list { margin-inline: calc(-1 * var(--space-3)) calc(-1 * var(--space-2)); --hk-row-height: 48px; --hk-row-hover: var(--hover); --hk-first-line: 0; }
+
+/* 11. Answer lines: one answer of a question, full width, one height. A press acts where the answer
+   applies at once, and the message says what was done, with Undo: no checked state. Where answers
+   are picked and then confirmed they are a radio group, aria-checked. Under the pointer the grey
+   shade, as every control's: the accent there would say *chosen* before anything is (H4). A grid,
+   so its words and their grey line of detail share a baseline while the line stays centred; the
+   detail 12 after the words, cut with … where the line is short. */
+/* One column that never widens what holds the answers: a line too narrow cuts its words. */
+.hk-answers { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.hk-answer {
+    display: grid; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; align-content: center; align-items: baseline; column-gap: var(--space-3);
+    border: 1px solid var(--hairline-strong); border-radius: var(--radius); background: var(--surface-low); color: var(--text);
+    width: 100%; min-height: 52px; padding: 0 var(--space-4); text-align: left; white-space: nowrap;
+}
+.hk-answer:not(.hk-own, :disabled, [aria-disabled="true"]):hover { background: var(--surface); }
+.hk-answer[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.hk-answer:has(> .hk-note) { grid-template-columns: max-content minmax(0, 1fr); }
+.hk-answer .hk-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--type-secondary); color: var(--text-faint); }
+/* A note among the answers (nothing found, under one's own answer) inset to their words, past the border. */
+.hk-answers > .hk-note { margin: 0; padding: 0 calc(var(--space-4) + 1px); }
+/* One's own answer (.hk-own, always the last; H4): the same box, not a button but a group, so no
+   pointer shade of its own. Its first child its name, a .hk-note of detail inside it on its baseline
+   12 after the words, the two cut with … where the line is short; then its controls at the end, small
+   and 8 apart, their words 13 px in the muted grey: a number field (hk-number.small, --hk-number-width
+   where its figures want more) and the small button that sets it, greyed while what is typed is
+   wrong, the detail saying why; or two small pill search fields (.small), 230 wide unless the app says; or
+   a status picker (hk-status, *Pick a status* until one is), a pick answering at once.
+   While anything in it has focus its border is the muted grey, by the kit's focus rule, and while
+   its picker's menu is open, which takes the focus out of the line (the picker's data-hk-open,
+   layers.js: a :has() over aria-expanded restyled a whole list at a row's press, H7). */
+.hk-answer.hk-own { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2) 0 var(--space-4); font-size: var(--type-secondary); color: var(--text-muted); }
+.hk-own > :first-child { flex: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--type-body); color: var(--text); }
+.hk-own > :first-child > .hk-note { margin-left: var(--space-3); }
+.hk-own:focus-within { border-color: var(--text-muted); }
+.hk-own:has(> hk-status[data-hk-open]) { border-color: var(--text-muted); }
+.hk-own > .hk-search { flex: 0 1 230px; }
+/* A grid of answers with a picture (.hk-grid; H4): two columns 8 apart in a question, an app's own
+   columns elsewhere. Each an answer line, its picture 28 × 40 radius 4 and 12 after it the kit's row
+   text, the title 600 over its grey line, each cut with … at one line: 58 high, the picture and 8
+   round it. */
+.hk-answers.hk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hk-grid > .hk-answer { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2); }
+.hk-grid > .hk-answer > .hk-picture { width: 28px; height: 40px; border-radius: 4px; }
+.hk-grid > .hk-answer > .hk-row-text { flex: 1; gap: 0; }
+.hk-grid > .hk-answer > .hk-row-text > :first-child { font-weight: var(--weight-strong); }
+/* The answer that destroys: its words in the danger red at rest, so it is told apart before the
+   pointer is on it; the red border over 14 % of the red kept for the moment of pressing (H4). */
+.hk-answer.danger { color: var(--danger); }
+.hk-answer.danger:not(:disabled, [aria-disabled="true"]):hover { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+
+/* 12. A field: Enter confirms, Esc leaves; a wrong value says why on its own line, whose room is kept. */
+hk-field { display: grid; gap: 6px; min-width: 0; }
+hk-field > label { font-size: var(--type-secondary); color: var(--text-muted); }
+.hk-field-row { display: flex; gap: var(--space-2); align-items: center; }
+.hk-input, hk-field input {
+    flex: 1; min-width: 0; height: var(--control-height); padding: 0 var(--space-3);
+    border: 1px solid var(--hairline-strong); border-radius: var(--radius); background: var(--hk-field-ground, var(--surface-low)); color: var(--text); outline: 0;
+}
+:is(.hk-input, hk-field input):hover { border-color: var(--outline); }
+/* A field with focus: its border in the muted text's grey, never the accent; the caret says where.
+   Its ground one step up, where it stands (a group of settings raises both). */
+:is(.hk-input, hk-field input):focus { border-color: var(--text-muted); background: var(--hk-field-focus, var(--surface)); }
+hk-field[aria-invalid="true"] input { border-color: var(--danger); }
+/* A number field (hk-number): a field, its figures centred and of one width, no spinner arrows (↑ and
+   ↓ step it). 40 high and 80 wide; small (.small), 32 × 56 in 13 px, in a row and in the selection
+   bar, which gives its field the class. Its width is the app's where its figures want
+   more (--hk-number-width). */
+hk-number { display: inline-flex; flex: none; width: var(--hk-number-width, 80px); }
+hk-number .hk-input { width: 100%; padding: 0 var(--space-2); text-align: center; font-variant-numeric: tabular-nums; }
+hk-number.small { width: var(--hk-number-width, 56px); }
+hk-number.small .hk-input { height: var(--control-small); border-radius: var(--radius-small); font-size: var(--type-secondary); }
+/* Its own icon (icon="…"; H6): 14 at its start, 9 in, the faint grey; the score's star --score
+   while something is typed. The field 20 wider for it, its figures centred in what is left. */
+hk-number[icon] { position: relative; width: var(--hk-number-width, 100px); }
+hk-number[icon].small { width: var(--hk-number-width, 76px); }
+hk-number > .hk-icon { position: absolute; left: 9px; top: 50%; translate: 0 -50%; width: 14px; height: 14px; color: var(--text-faint); pointer-events: none; }
+hk-number[icon] .hk-input { padding-left: 28px; }
+hk-number[icon="score"][data-hk-typed] > .hk-icon { color: var(--score); }
+.hk-field-error { min-height: 1.45em; margin: 0; font-size: var(--type-small); color: var(--danger); transition: opacity var(--motion-quick); }
+/* A reason fades in, in --motion-quick, where its room is kept (H7, B); one changed for another
+   is rewritten at once. */
+.hk-field-error:empty { opacity: 0; }
+::placeholder { color: var(--text-faint); }
+
+/* The search field: the icon inside, and × at its right while it holds text (it needs a placeholder:
+   the × reads :placeholder-shown). The × empties it (controls.js); Esc leaves it, its text kept.
+   In the body's type wherever it stands: a head row's small capitals or a line's muted 13 never
+   reach it. */
+.hk-search { position: relative; display: flex; align-items: center; min-width: 0;
+    font-size: var(--type-body); font-weight: normal; letter-spacing: normal; text-transform: none; color: var(--text); }
+.hk-search > .hk-icon { position: absolute; left: var(--space-3); width: 16px; height: 16px; color: var(--text-muted); pointer-events: none; }
+.hk-search > input { flex: 1; min-width: 0; height: var(--control-height); padding: 0 36px 0 36px;
+    border: 1px solid var(--hairline-strong); border-radius: var(--radius); background: var(--surface-low); color: var(--text); outline: 0; }
+.hk-search > input:hover { border-color: var(--outline); }
+.hk-search > input:focus { border-color: var(--text-muted); background: var(--surface); }
+.hk-search > input::-webkit-search-cancel-button { display: none; }
+.hk-search > .hk-search-clear {
+    position: absolute; right: var(--space-1); display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
+    border: 0; border-radius: var(--radius); background: transparent; color: var(--text-muted); cursor: pointer;
+}
+.hk-search > .hk-search-clear:hover { background: var(--hover); color: var(--text); }
+.hk-search > .hk-search-clear .hk-icon { width: 16px; height: 16px; }
+.hk-search:has(> input:placeholder-shown) > .hk-search-clear { display: none; }
+/* Empty, the × is gone and its room is the placeholder's. */
+.hk-search > input:placeholder-shown { padding-right: var(--space-3); }
+/* The search field's other shape, the pill (.hk-pill): the same field, the same behaviour. */
+.hk-search.hk-pill > input, .hk-search.hk-pill > .hk-search-clear { border-radius: var(--radius-pill); }
+/* Large (.hk-large, H5 item 20): 48 high, as a dialog's head; its × 10 from the end. */
+.hk-search.hk-large > input { height: 48px; }
+.hk-search.hk-large > .hk-search-clear { right: 10px; }
+/* Small (.small), 32 high: on a line of small controls, beside a filter's chips and in one's own
+   answer, the larger part giving it the class. */
+.hk-search.small > input { height: var(--control-small); }
+/* Drawn as a button that opens a dialog (.hk-opens on a button.hk-search, H5 items 2 and 20): the
+   field's look and size, as wide as where it stands, the icon where the field's is, its words in
+   the faint grey, a key sign (.hk-key-sign) at its end, 10 in. */
+.hk-search.hk-opens {
+    box-sizing: border-box; gap: var(--space-2); width: 100%; height: var(--control-height); padding: 0 10px 0 36px;
+    border: 1px solid var(--hairline-strong); border-radius: var(--radius); background: var(--surface-low); color: var(--text-faint);
+    font: inherit; text-align: left; cursor: pointer; transition: border-color var(--motion-quick);
+}
+.hk-search.hk-pill.hk-opens { border-radius: var(--radius-pill); }
+.hk-search.hk-opens > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hk-search.hk-opens:hover { border-color: var(--outline); }
+/* A key sign (Ctrl K): a key editor's cap made small and still, 20 high, 11 px in the faint grey on
+   the strong hairline, no ground. The ↵ at the end of a row chosen in a layer is one too. */
+.hk-key-sign, .hk-in-layer .hk-row[role="option"]::after {
+    display: inline-flex; flex: none; align-items: center; box-sizing: border-box; height: 20px; padding: 0 6px;
+    border: 1px solid var(--hairline-strong); border-radius: 6px; color: var(--text-faint); font: 11px/1 var(--font); white-space: nowrap;
+}
+
+/* Progress: how far along, a bar with no mark at its end; a ranked bar is a length, nothing behind it. */
+.hk-progress { display: block; flex: 1; min-width: 40px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--hairline-strong); }
+.hk-progress > span { display: block; height: 100%; width: calc(var(--value, 0) * 100%); border-radius: 2px; background: var(--accent); transition: width var(--motion-slow) linear; }
+.hk-progress.halted > span { background: var(--warn); }
+.hk-rank { display: block; height: 6px; width: calc(var(--value, 0) * 100%); border-radius: 3px; background: var(--accent); }
+hk-ring { display: inline-grid; width: var(--control-height); height: var(--control-height); }
+hk-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+hk-ring circle { fill: none; stroke-width: 2.2; }
+hk-ring .hk-ring-track { stroke: var(--hairline-strong); }
+hk-ring .hk-ring-fill { stroke: var(--accent); stroke-linecap: round; transition: stroke-dasharray var(--motion-slow) linear; }
+hk-ring[halted] .hk-ring-fill { stroke: var(--warn); }
+
+/* A label as wide as the longest value it can show: every value in one place, only the current one seen. */
+hk-fit { display: inline-grid; text-align: inherit; }
+hk-fit > span { grid-area: 1 / 1; white-space: nowrap; }
+hk-fit > span:not(.hk-fit-shown) { visibility: hidden; }
+
+/* The tooltip: one for the whole page (tooltip.js), on hover after a moment and on keyboard focus. */
+.hk-tooltip {
+    position: fixed; inset: auto; margin: 0; border: 0; overflow: visible; max-width: 280px; padding: 6px 10px; pointer-events: none;
+    border-radius: var(--radius-small); background: var(--surface-variant); color: var(--text);
+    font-size: var(--type-small); line-height: 1.35; box-shadow: var(--shadow);
+    opacity: 0; transition: opacity var(--motion-quick);
+}
+.hk-tooltip.shown { opacity: 1; }
+
+/* A colour picked by eye or typed (hk-color). */
+hk-color { display: flex; flex-direction: column; gap: 10px; }
+/* The swatch, label and hex on one middle; the hex's reason on its own line under all three. */
+.hk-color-head { display: grid; grid-template-columns: 30px 1fr 110px; align-items: center; column-gap: var(--space-3); row-gap: 4px; }
+.hk-color-head hk-field, .hk-color-head .hk-field-row { display: contents; }
+.hk-color-head .hk-field-error { grid-column: 1 / -1; text-align: right; }
+.hk-color-swatch { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--outline); }
+.hk-color-label { font-weight: var(--weight-strong); }
+hk-color .hk-color-head input { height: 34px; font-variant-numeric: tabular-nums; }
+.hk-color-square {
+    position: relative; height: 140px; border-radius: var(--radius-small); cursor: crosshair; touch-action: none;
+    background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--hue));
+}
+.hk-color-hues {
+    position: relative; height: 22px; border-radius: 11px; cursor: pointer; touch-action: none;
+    background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+.hk-color-marker {
+    position: absolute; width: 16px; height: 16px; transform: translate(-50%, -50%); pointer-events: none;
+    border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 2px rgb(0 0 0 / 0.4);
+}
+
+/* === 3. Layers: menus, panels, dialogs, and the scrollbar ======================================
+   One stack over the screen (layers.js). Menus and panels stand in the browser's top layer and are
+   placed by script where there is room; a dialog is a native <dialog>, opened modal. */
+
+/* A menu or panel: what the browser gives a popover undone, and placed by layers.js. */
+:is(.hk-menu, .hk-popover)[popover] {
+    position: fixed; inset: auto; margin: 0; width: max-content; max-width: calc(100vw - 16px); overflow: auto;
+    padding: 6px; border: 1px solid var(--hairline-strong); border-radius: var(--radius);
+    background: var(--surface-high); color: var(--text); box-shadow: var(--shadow);
+    scrollbar-width: thin; scrollbar-color: var(--surface-variant) transparent;
+    opacity: 1; transform: none; transition: opacity var(--motion-open), transform var(--motion-open) var(--ease);
+}
+.hk-popover[popover] { padding: var(--space-3); }
+@starting-style {
+    :is(.hk-menu, .hk-popover)[popover]:popover-open { opacity: 0; transform: translateY(-4px); }
+    :is(.hk-menu, .hk-popover)[popover][data-side="up"]:popover-open { transform: translateY(4px); }
+}
+/* Its layout is its own, only its display tied to being open: closing, the display is held while
+   it fades, and a layout set only while open was lost as the close began (H7). */
+.hk-menu { min-width: 180px; flex-direction: column; }
+:is(.hk-menu, .hk-popover):focus { outline: none; }
+.hk-menu:not(:popover-open), .hk-popover:not(:popover-open) { display: none; }
+/* Before its script makes it a popover, a menu or panel is not drawn: drawn in the flow, it was
+   then faded out as a closing one, a column of its items an instant (H7, the owner's look, 11-25). */
+:is(hk-menu, hk-popover):not([popover]) { display: none; }
+/* Closing, it fades in --motion-close where it stood, its rise going back, kept in the top layer and
+   drawn until the fade ends (H6, chikari's D5; the rise and 120 the owner's word, 11-25): one gone
+   without a trace reads as a fault. A press just after lands on what is under it: the browser takes
+   none on a popover closing. */
+:is(.hk-menu, .hk-popover)[popover]:not(:popover-open) {
+    opacity: 0; transform: translateY(-4px);
+    transition: opacity var(--motion-close) ease-in, transform var(--motion-close) ease-in, display var(--motion-close) allow-discrete, overlay var(--motion-close) allow-discrete;
+}
+:is(.hk-menu, .hk-popover)[popover][data-side="up"]:not(:popover-open) { transform: translateY(4px); }
+.hk-menu:popover-open { display: flex; }
+.hk-menu-item {
+    display: flex; align-items: center; gap: 10px; flex: none; height: 34px; padding: 0 10px;
+    border: 0; border-radius: var(--radius-small); background: transparent; color: var(--text);
+    text-align: left; white-space: nowrap; text-decoration: none; outline: 0;
+}
+.hk-menu-item:not([aria-disabled="true"]):is(:hover, :focus-visible, [data-hk-chosen]) { background: var(--hover); }
+.hk-menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.hk-menu-item[aria-disabled="true"] { opacity: 0.38; cursor: default; }
+.hk-menu-item > .hk-icon { width: 16px; height: 16px; color: var(--text-muted); }
+.hk-menu-item.danger, .hk-menu-item.danger > .hk-icon { color: var(--danger); }
+/* One of many: the current one shaded, stronger than the pointer's shade so the two never read
+   alike (they were one 7 % until 2026-11-08), stronger again under the pointer; with no tick. */
+.hk-menu-item[aria-checked="true"] { background: var(--hairline-strong); text-shadow: 0 0 0.6px currentColor; }
+.hk-menu-item[aria-checked="true"]:is(:hover, :focus-visible, [data-hk-chosen]) { background: rgb(var(--ink) / 0.16); }
+/* The words full ink on that shade: --text falls to 7.46 on it in the dark themes, under its floor of 8. A facet's stay the accent. */
+.hk-menu-item[aria-checked="true"]:not(.hk-facet):is(:hover, :focus-visible, [data-hk-chosen]) { color: rgb(var(--ink)); }
+.hk-menu hr { flex: none; height: 1px; margin: 4px 6px; border: 0; background: var(--hairline-strong); }
+/* A status's dot before its words in a menu, the gap the item's own. */
+.hk-menu-item > .hk-swatch { flex: none; margin: 0; }
+/* The status picker (hk-status): a pill 32 high in the status's own colour (--hk-swatch, from its
+   menu item) on 16 % of it, 26 % under the pointer; a dot 8, the name, ⌄ at 70 %; grey with no
+   colour. As wide as its words, or as its cell (.hk-fill), the ⌄ then at its end. */
+hk-status { display: inline-flex; flex: none; max-width: 100%; }
+hk-status.hk-fill { display: flex; width: 100%; }
+.hk-status-pill {
+    display: inline-flex; align-items: center; gap: 6px; width: 100%; min-width: 0; height: var(--control-small);
+    padding: 0 var(--space-2) 0 var(--space-3); border: 0; border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--hk-swatch, var(--text-muted)) 16%, transparent); color: var(--hk-swatch, var(--text-muted));
+    font-size: var(--type-secondary); font-weight: var(--weight-strong); white-space: nowrap;
+}
+.hk-status-pill:hover { background: color-mix(in srgb, var(--hk-swatch, var(--text-muted)) 26%, transparent); }
+.hk-status-pill > .hk-swatch { flex: none; margin: 0; background: currentColor; }
+.hk-status-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
+.hk-status-pill > .hk-icon { flex: none; width: 14px; height: 14px; opacity: 0.7; }
+/* Its + icon, there while there is no status (layers.js, which alone decides it), in the dot's place
+   and as strong as the words: an empty picker adds, it shows no grey status (19b, the owner, 2026-11-23). */
+.hk-status-pill > .hk-status-add { opacity: 1; }
+.hk-status-pill:has(> .hk-status-add) > .hk-swatch { display: none; }
+/* At a button's size (.hk-large, H5 item 12; Manhwara's on its series page): 40 high, 12 corners,
+   14 px, its ends 16 and 14, so it stands in Bookmark's place and nothing under it moves. */
+hk-status.hk-large > .hk-status-pill { height: var(--control-height); padding: 0 14px 0 var(--space-4); border-radius: var(--radius); font-size: var(--type-body); }
+/* A menu's grey heading (a <p>, as the status menu's Bookmark as): its room its padding alone, 6
+   above and 2 below, its words 10 in as the items'; a paragraph's own 12 around it was far too much. */
+.hk-menu-head { margin: 0; padding: 6px 10px 2px; font-size: var(--type-small); color: var(--text-faint); }
+/* A filter's facets: its count at its end in one width; picking several, each ticks, ✓ in a room of
+   its own; picked, the words (and ✓) in the accent, no shade. Several in columns. A search field at
+   the head of a menu too long to list: the menu one width whatever it holds, the facets 8 below.
+   What is seen 12 from the panel's sides (its 6 and a facet's 6), and as far from its top as from
+   its bottom: 18 where rows are (the panel's 6, a row's own 12 to the words), a grey line padded to
+   stand as a row does, a field at the head 12 round. Under the pointer a facet is shaded at the
+   hairline's strength, rounded, 6 in; a picked one at the hover's, so its accent words keep their
+   floor (theme.js measures them on that shade, not the stronger).
+   Three states (H6): left out, a × in the ✓'s place and the words struck through, 1 px, both in the
+   muted grey (red is kept for what destroys); the count unstruck, so the strike is a highlight over
+   the words alone (layers.js, strike); under the pointer the hover's shade, as a picked one. Its
+   ", left out" read, not seen. */
+.hk-facet-tick > .hk-icon + .hk-icon { display: none; }
+.hk-facet[aria-checked="mixed"] { background: transparent; color: var(--text-muted); }
+::highlight(hk-left-out) { text-decoration: line-through; text-decoration-thickness: 1px; }
+.hk-facet[aria-checked="mixed"]:not([aria-disabled="true"]):is(:hover, :focus-visible, [data-hk-chosen]) { background: var(--hover); }
+.hk-facet[aria-checked="mixed"] .hk-facet-tick > .hk-icon:first-child { display: none; }
+.hk-facet[aria-checked="mixed"] .hk-facet-tick > .hk-icon + .hk-icon { display: block; visibility: visible; }
+.hk-facet-out { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hk-facet { gap: 8px; padding: 0 6px; }
+.hk-facet-tick { display: inline-flex; flex: none; width: 16px; }
+.hk-facet-tick > .hk-icon { width: 14px; height: 14px; visibility: hidden; }
+.hk-facet:not([aria-disabled="true"]):is(:hover, :focus-visible, [data-hk-chosen]) { background: var(--hairline-strong); }
+.hk-facet[aria-checked="true"] { background: transparent; color: var(--accent); text-shadow: 0 0 0.6px currentColor; }
+.hk-facet[aria-checked="true"]:not([aria-disabled="true"]):is(:hover, :focus-visible, [data-hk-chosen]) { background: var(--hover); }
+.hk-menu[facets] .hk-menu-head { margin: 0; padding: 7px 6px 8px; }
+.hk-facet[aria-checked="true"] .hk-facet-tick > .hk-icon { visibility: visible; color: var(--accent); }
+.hk-menu-item > .hk-count { margin-inline-start: auto; padding-inline-start: var(--space-4); text-align: end; }
+.hk-menu-columns { display: grid; grid-template-columns: repeat(var(--hk-menu-columns, 2), max-content); gap: 2px 6px; }
+.hk-menu[facets] > .hk-search { margin: 6px 6px var(--space-2); }
+/* What the app writes the facets found into, under the field: a column of them, as the menu's own. */
+.hk-menu-list { display: flex; flex-direction: column; }
+.hk-menu[facets]:has(> .hk-search) { width: var(--hk-menu-width, 254px); }
+.hk-menu[facets]:has(> .hk-search) .hk-menu-head { white-space: normal; }
+/* A value of one's own (data-own): the slider under its facet, bare (the facet says the value, and
+   picking it again or the chip's × clears it), set in to the facets' words (the facet's 6, where
+   several are picked the ✓'s 16 and the gap's 8 too) and ending with the counts, 18 from the
+   panel's foot as a row's words are: the inset the menu hands it. */
+.hk-menu[facets] { --hk-slider-inset: 0 6px 12px 6px; }
+.hk-menu[facets="several"] { --hk-slider-inset: 0 6px 12px 30px; }
+
+/* A filter's chip (hk-filter): a chip that opens a menu, naming its filter; set, the chip chosen
+   (.hk-chosen), its × in the ⌄'s place. The chips of one row of tools one width (--hk-filter-width),
+   a value cut with "…". */
+hk-filter { position: relative; display: inline-flex; flex: none; width: var(--hk-filter-width, auto); }
+hk-filter > .hk-chip { flex: 1; min-width: 0; }
+.hk-filter-clear {
+    position: absolute; top: 50%; right: 9px; translate: 0 -50%; display: inline-grid; place-items: center;
+    width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--accent);
+}
+.hk-filter-clear:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.hk-filter-clear[hidden] { display: none; }
+.hk-filter-clear > .hk-icon { width: 13px; height: 13px; }
+/* More (an hk-filter opening a panel): the filter icon alone in a chip (.hk-icon-only) as high as
+   it is wide, a badge on its corner counting the filters set in the panel (the badge on an icon,
+   the chip's icon alone), so the badge coming moves nothing. Its panel holds those filters' chips, two to a line, at
+   the others' width. */
+hk-filter[panel] { width: 32px; }
+hk-filter[panel] .hk-badge { top: -6px; right: -6px; }
+.hk-filter-panel { grid-template-columns: repeat(2, var(--hk-filter-width, auto)); gap: var(--space-2); }
+.hk-filter-panel:popover-open { display: grid; }
+/* A lone chip among them (Hide bookmarked) takes their width too, its words where theirs start
+   (a chip's own place for them). */
+:is(.hk-list-tools, .hk-filter-panel) > hk-chips.hk-filter-width > :is(.hk-chip, button) { width: var(--hk-filter-width, auto); }
+/* The button that opens a menu: the value, then the opens-here sign; a chip's, the sort button's,
+   the pick menu's and the status picker's are their own, 14. */
+[aria-haspopup]:not(.hk-chip, .hk-sort-menu, .hk-pick-menu, .hk-status-pill) > .hk-icon:last-child { width: 16px; height: 16px; color: var(--text-muted); }
+hk-fit[data-menu-value] { text-align: left; }
+
+/* A dialog: a question or a picker, over a dimmed screen. Its actions at the end, the main one last. */
+.hk-dialog {
+    width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; overflow: auto;
+    border: 1px solid var(--hairline-strong); border-radius: var(--radius-large);
+    background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+    opacity: 1; transform: none; transition: opacity var(--motion), transform var(--motion) var(--ease);
+}
+.hk-dialog::backdrop { background: rgb(0 0 0 / 0.55); transition: opacity var(--motion); }
+@starting-style {
+    .hk-dialog[open] { opacity: 0; transform: scale(0.97); }
+    .hk-dialog[open]::backdrop { opacity: 0; }
+}
+/* Closing, it and the dimming fade in --motion-close where they stood, kept in the top layer until
+   the fade ends (H7, B), as a menu does (H6). */
+.hk-dialog:not([open]) { opacity: 0; transition: opacity var(--motion-close) ease-in, display var(--motion-close) allow-discrete, overlay var(--motion-close) allow-discrete; }
+.hk-dialog:not([open])::backdrop { opacity: 0; transition: opacity var(--motion-close) ease-in; }
+.hk-dialog-body { display: grid; gap: var(--space-4); padding: var(--space-5); }
+.hk-dialog-title { font: var(--weight-strong) var(--type-heading)/1.3 var(--font); }
+.hk-dialog-body > p { margin: 0; color: var(--text-muted); }
+.hk-dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
+/* A dialog 560 wide where what it holds is wide (a table of keys); 440 otherwise. */
+.hk-dialog.hk-wide { width: min(560px, calc(100vw - 32px)); }
+/* At the top (.hk-top, H5 item 20): 12 % of the window's height from its top, 16 short of its
+   foot, a column whose parts shorten as the window does, the dialog itself never scrolling. */
+.hk-dialog.hk-top { max-height: calc(88vh - 16px); margin: 12vh auto auto; flex-direction: column; overflow: hidden; }
+.hk-dialog.hk-top[open] { display: flex; }
+.hk-dialog.hk-top > * { min-height: 0; }
+/* Its head, where it has one: the title, at its end the small × that closes it (data-close), the
+   line 32 high; a hint under it, 8 down, 13 px in the faint grey; 14 above what follows. */
+.hk-dialog-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); margin-bottom: -2px; }
+.hk-dialog-hint { grid-column: 1 / -1; margin: var(--space-2) 0 0; font-size: var(--type-secondary); color: var(--text-faint); }
+/* An action that resets stands at the foot's start, the quiet button, away from the main one. */
+.hk-dialog-actions > .hk-button.quiet:first-child { margin-right: auto; }
+
+/* The house scrollbar (scrollbar.js), over the edge of what scrolls; no browser bar where it is used. */
+html.hk-own-scroll { scrollbar-width: none; }
+html.hk-own-scroll::-webkit-scrollbar { display: none; }
+.hk-scroll { position: relative; display: flex; flex-direction: column; min-height: 0; }
+.hk-scroll-area { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.hk-scroll-area::-webkit-scrollbar { display: none; }
+hk-scrollbar { position: absolute; top: 0; bottom: 0; right: 0; z-index: 3; display: flex; flex-direction: column; width: 14px; }
+hk-scrollbar[page] { position: fixed; z-index: 800; width: 16px; }
+hk-scrollbar[hidden] { display: none; }
+.hk-scroll-track { position: relative; flex: 1; }
+.hk-scroll-handle { position: absolute; right: 0; width: 100%; cursor: grab; }
+/* The bar seen is slim; what can be grabbed reaches the edge. */
+.hk-scroll-handle::after {
+    content: ''; position: absolute; top: 0; bottom: 0; right: 3px; width: 6px; border-radius: var(--radius-pill);
+    background: rgb(var(--ink) / 0.3); transition: width var(--motion), background var(--motion);
+}
+hk-scrollbar:hover .hk-scroll-handle::after, hk-scrollbar.dragging .hk-scroll-handle::after { width: 8px; background: rgb(var(--ink) / 0.5); }
+hk-scrollbar.dragging .hk-scroll-handle { cursor: grabbing; }
+hk-scrollbar.dragging .hk-scroll-handle::after { background: var(--accent); }
+.hk-scroll-arrow { display: none; flex: none; height: 16px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: default; }
+hk-scrollbar[arrows] .hk-scroll-arrow { display: block; }
+.hk-scroll-arrow::before {
+    content: ''; display: block; height: 100%; background: var(--text-muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1 7l4-4 4 4' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 10px no-repeat;
+}
+.hk-scroll-arrow.down::before { transform: rotate(180deg); }
+.hk-scroll-arrow:hover { background: rgb(var(--ink) / 0.1); }
+
+/* The message after a change (say() in layers.js): one at a time, at the top of the window,
+   centred, --hk-message-top down (under an app's own bar); no layer, over everything but one. */
+.hk-messages {
+    position: fixed; top: var(--hk-message-top, var(--space-4)); left: 0; right: 0; z-index: 900;
+    display: flex; justify-content: center; padding: 0 var(--space-4); pointer-events: none;
+}
+.hk-message {
+    display: flex; align-items: center; gap: var(--space-4); max-width: 100%; padding: var(--space-2) var(--space-4); pointer-events: auto;
+    border-radius: var(--radius-pill); background: var(--surface-variant); color: var(--text); box-shadow: var(--shadow);
+    font-size: var(--type-body); line-height: 1.45;
+    transition: opacity var(--motion-quick), translate var(--motion-quick) var(--ease);
+}
+@starting-style { .hk-message { opacity: 0; translate: 0 -8px; } }
+.hk-message-text { min-width: 0; }
+.hk-message-undo {
+    flex: none; padding: 0; border: 0; background: none; font: inherit; font-weight: var(--weight-strong); color: var(--accent); cursor: pointer;
+}
+.hk-message-undo:hover { text-decoration: underline; }
+/* A fault: its sign before the words, in the danger colour, the words in ink; its × at the end. */
+.hk-message.fault > .hk-icon { flex: none; width: 16px; height: 16px; margin-right: calc(var(--space-2) - var(--space-4)); color: var(--danger); }
+.hk-message-close { flex: none; display: inline-flex; padding: 0; border: 0; background: none; color: var(--text-muted); cursor: pointer; }
+.hk-message-close:hover { color: var(--text); }
+.hk-message-close > .hk-icon { width: 16px; height: 16px; }
+
+/* === 4. A list of things: its head, its rows, picking several, the selection bar ===============
+   A list's head row and every row share one set of columns, --hk-columns, the tick boxes' first,
+   12 px in from the list's edge in every list. A row is picked when its tick box is
+   (aria-checked, kept by picks.js); nothing else marks it. The styles read picks.js's marks of it,
+   data-hk-picked on the row, card or cover and data-hk-any-picked on the list, and a row's switch
+   off by hk-switch's data-hk-off on the row: any :has() over aria-checked made each press work out
+   the whole list's style again (H7). Each such rule weighs what the :has() it replaced did, its
+   class written twice where needed, so what wins over it is as before. */
+
+/* Above the list: the heading with the count, then its tools — search, filters, sort; 16 above the
+   head row, more than the 12 inside it, so the top reads as one group and the list as another. */
+.hk-list-top { display: grid; gap: var(--space-3); margin-bottom: var(--space-4); }
+.hk-list-title { display: flex; align-items: baseline; gap: var(--space-2); }
+.hk-list-count { font-size: var(--type-heading); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.hk-list-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.hk-list-tools > .hk-search { flex: 0 1 300px; }
+/* The search field first, filling the line the filters leave (.hk-fill), down to 200 before they
+   wrap. A second line of tools (Clear filters and the sort under them) 8 below, as a wrapped line. */
+.hk-list-tools > .hk-search.hk-fill { flex: 1 1 200px; }
+/* A field sharing its line with filters' chips is small (.small), as high as they are, so their
+   edges meet. */
+.hk-list-tools + .hk-list-tools { margin-top: calc(var(--space-2) - var(--space-3)); }
+/* The view switch, with the heading's line its own, at that line's end, on its middle: both centred
+   in the line, which is the switch's 34 where the heading's is 31 (stretched, the heading rode high). */
+.hk-list-top:not(.hk-one-line):has(> .hk-segmented.hk-end) > .hk-list-title { grid-area: 1 / 1; align-self: center; }
+.hk-list-top:not(.hk-one-line) > .hk-segmented.hk-end { grid-area: 1 / 1; justify-self: end; align-self: center; }
+/* Or all on one line, the heading first and its filters beside it (Manhwara's library). */
+.hk-list-top.hk-one-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); }
+/* The heading's box trimmed to its capitals, so the line's middle is its capitals' middle. */
+.hk-list-top.hk-one-line .hk-title { text-box: trim-both cap alphabetic; }
+/* Pills apart have no ground of their own: their words and the heading share a baseline. */
+.hk-list-top.hk-one-line:has(> .hk-segmented.hk-apart) { align-items: baseline; }
+/* A state line beside the heading (Manhwara's Downloads: its queue running, paused or stopped; H3),
+   12 after it and as wide as what it holds, 40 high whatever it says, so a pause or a stop moves
+   nothing below: grey words, an icon 18 before them where there is one, small buttons 12 after them.
+   .warn, a stop the owner did not ask for: the amber's tint under it, the words in ink, the icon
+   amber. The notice bar (H4) is this line at full width. The heading shares the words' baseline, as
+   two texts side by side; beside .warn's ground it stands on the line's middle, as beside a box. */
+.hk-list-title:has(> .hk-state.warn) { align-items: center; }
+.hk-state {
+    display: flex; align-items: center; gap: var(--space-3); min-width: 0; height: var(--control-height);
+    margin-left: calc(var(--space-3) - var(--space-2)); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+    border-radius: var(--radius); font-size: var(--type-secondary); color: var(--text-muted); font-variant-numeric: tabular-nums;
+}
+.hk-state > .hk-icon { flex: none; width: 18px; height: 18px; }
+/* Its words whole, cut short only when the room runs out: the line gives way (min-width 0) and they
+   with it (overflow hidden). One line shown of words that may wrap (anywhere, at worst), so their
+   length never widens the column, in a grid, the line stands in: words that may not wrap are as
+   wide at their narrowest as whole. Their line 32 high, centred in the line and its baseline the
+   line's, so the heading beside it shares their baseline. */
+.hk-state-text {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow-wrap: anywhere;
+    align-self: baseline; line-height: var(--control-small); overflow: hidden;
+}
+/* .warn, the state line's and the notice bar's alike; its buttons .tint, the amber's. */
+:is(.hk-state, .hk-notice).warn { background: color-mix(in srgb, var(--warn) 14%, var(--surface-low)); color: var(--text); --hk-button-tint: var(--warn) 14%; }
+:is(.hk-state, .hk-notice).warn > .hk-icon { color: var(--warn); }
+
+/* The notice bar (H4): the state line at the screen's whole width, above its heading, for what the
+   owner reads on arriving (Manhwara's Sync has 17 questions, a login run out): 40 high at least,
+   padding 4 4 4 12, radius 12, gap 12, on the accent's tint; its icon 18 in the accent, its words
+   14 px in ink (a notice is read, the state line glanced at) and wrapping rather than cut, small
+   buttons at its end. .warn the state line's amber. A running job's .hk-progress between the words
+   and the buttons. Several stack 8 apart. Answered, it says so in place and stays while the screen
+   is looked at, so nothing below moves (the app rewrites it). */
+.hk-notice {
+    display: flex; align-items: center; gap: var(--space-3); min-height: var(--control-height); box-sizing: border-box;
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); border-radius: var(--radius);
+    background: var(--accent-soft); color: var(--text); font-size: var(--type-body); font-variant-numeric: tabular-nums;
+}
+/* Drawn, or shown again, it fades in and comes down 4 in --motion-quick, its room taken at once (H7, B). */
+.hk-notice { transition: opacity var(--motion-quick), translate var(--motion-quick) var(--ease); }
+@starting-style { .hk-notice { opacity: 0; translate: 0 -4px; } }
+.hk-notice:not(:has(> .hk-button)) { padding-right: var(--space-3); }
+.hk-notice + .hk-notice { margin-top: var(--space-2); }
+.hk-notice > .hk-icon { flex: none; width: 18px; height: 18px; color: var(--accent); }
+.hk-notice-text { flex: 1; min-width: 0; padding: var(--space-1) 0; overflow-wrap: anywhere; }
+.hk-notice > .hk-progress { flex: 0 1 160px; }
+
+/* A row is 64 px high on the page and 44 in a box of its own, unless the list sets its own
+   --hk-row-height; the head row is 40. */
+hk-picks, .hk-list { display: block; --hk-head-height: 40px; --hk-columns: 20px minmax(0, 1fr); --hk-list-bg: var(--bg); }
+.hk-scroll { --hk-row-height: 44px; }
+.hk-list-head, .hk-row {
+    display: grid; grid-template-columns: var(--hk-columns-shown, var(--hk-columns)); align-items: center; column-gap: var(--hk-gap);
+    height: var(--hk-row-height, 64px); padding: 0 var(--space-2) 0 var(--space-3);
+}
+/* A list whose rows open ends its rows 24 in from its end, the room its sub-rows' box keeps for
+   its bar, so the last column of both ends at one line. Known by its data-hk-sub-rows (picks.js):
+   a :has() over the whole list (.hk-row-toggle) was tried again for each row a press showed, most
+   of the press's style (H7). */
+:is(hk-picks, .hk-list)[data-hk-sub-rows] :is(.hk-list-head, .hk-row) { padding-right: var(--space-5); }
+/* Columns 24 apart where the list says so (--hk-column-gap: the configurator's default since the
+   columns hold no more than their words, which left 12 the only room between them beside the
+   title's wide one), else 12, a dense list's; --hk-gap the gap in use (below); the tick box keeps 12
+   to what follows it either way. */
+:is(.hk-list-head, .hk-row) > :is(.hk-check, .hk-pick-menu) + * { margin-left: calc(var(--space-3) - var(--hk-gap)); }
+/* Where rows open, what follows the toggle's column keeps the written gap, so the cover and title
+   never move while the gap narrows (the sub-rows' own lists are left alone). */
+.hk-row-group > .hk-row > :first-child + *,
+:is(hk-picks, .hk-list):has(.hk-row-group) .hk-list-head:not(.hk-sub-rows *) > :first-child + * {
+    margin-left: calc(var(--hk-column-gap, var(--space-3)) - var(--hk-gap));
+}
+/* A list's columns: the title's track var(--hk-title), each other column minmax(its floor, its
+   width) or a length. Where the list narrows, what gives way, in order (columns.js, which measures
+   the list and writes --hk-gap-shown and --hk-columns-shown on it): the title's room past its
+   longest title; the columns, to their floors; the gap, to 12; the title, to its floor (200 px
+   unless the list sets --hk-title-floor, or its longest title where that is shorter); then the
+   columns whose name and cells carry data-hk-hide hide, "1" first, then "2", and so on, the list's
+   data-hk-hiding naming the ranks hidden, and the order starts again on the columns left. With
+   nothing left to hide, data-hk-squeezed: the title below its floor. Without the script, the title
+   minmax(its floor, 1fr) and the gap as written. A list in a list's rows (sub-rows) has its own
+   columns and gap, and gives way by the same rule (the owner's, 2026-11-22: a column cut to "…"
+   alone says nothing), its ranks its own: what the outer list shows and hides stops at it. Its
+   width is its place's, never its columns' (contain), so it can be narrower than they need. */
+hk-picks, .hk-list {
+    contain: inline-size; --hk-title: minmax(var(--hk-title-floor, 200px), 1fr); --hk-columns-shown: initial; --hk-gap-shown: initial;
+    --hk-gap: var(--hk-gap-shown, var(--hk-column-gap, var(--space-3)));
+}
+/* A row off the window is not laid out (content-visibility), so a press on a long list is quick
+   (H7; 500 rows, the CPU slowed 4×): each row or row group kept at a row's height until drawn, then
+   at the height it was drawn (auto), so the page is as long before as after. Still found by the
+   browser's Find, measured by columns.js, reached by the keys. A group's own row and its sub-rows
+   go with the group. Of no weight (:where), so a row's own size kept, below, is what holds. */
+:where(hk-picks, .hk-list) :where(.hk-row-group, .hk-row):where(:not(.hk-sub-rows *, .hk-row-group > .hk-row)) {
+    content-visibility: auto; contain-intrinsic-block-size: auto var(--hk-row-height, 64px);
+}
+/* What is kept is the size inside a row's line: a row of a fixed height keeps that height; one with a
+   picture (height auto, below) its min-height, nothing inside it, or with a cover the cover and 8
+   above and below it, 66, its line making it 67. A group has no line of its own: a row's 64, or 67
+   with a cover. */
+.hk-row:has(> .hk-row-main > .hk-picture) { contain-intrinsic-block-size: auto 0px; }
+.hk-row:has(> .hk-row-main > .hk-picture:not(.hk-letter)) { contain-intrinsic-block-size: auto 66px; }
+.hk-row-group:has(> .hk-row > .hk-row-main > .hk-picture:not(.hk-letter)) { contain-intrinsic-block-size: auto max(var(--hk-row-height, 64px), 67px); }
+:is([data-hk-hiding~="1"] [data-hk-hide="1"], [data-hk-hiding~="2"] [data-hk-hide="2"], [data-hk-hiding~="3"] [data-hk-hide="3"],
+    [data-hk-hiding~="4"] [data-hk-hide="4"], [data-hk-hiding~="5"] [data-hk-hide="5"], [data-hk-hiding~="6"] [data-hk-hide="6"]):not(.hk-sub-rows *),
+.hk-sub-rows [data-hk-hiding~="1"] [data-hk-hide="1"], .hk-sub-rows [data-hk-hiding~="2"] [data-hk-hide="2"], .hk-sub-rows [data-hk-hiding~="3"] [data-hk-hide="3"],
+.hk-sub-rows [data-hk-hiding~="4"] [data-hk-hide="4"], .hk-sub-rows [data-hk-hiding~="5"] [data-hk-hide="5"], .hk-sub-rows [data-hk-hiding~="6"] [data-hk-hide="6"] { display: none; }
+/* The head row stays at the top of what scrolls, lower than a row, its labels the columns' names:
+   small, in capitals, faint; a name that sorts the list (hk-sort) a button, in full on hover and
+   while the list is sorted by it. Under a bar of the app's own that stays at the window's top, it
+   sticks below it: --hk-head-top on the list, the bar's height. */
+.hk-list-head {
+    height: var(--hk-head-height); position: sticky; top: var(--hk-head-top, 0px); z-index: 2; background: var(--hk-list-bg);
+    font-size: var(--type-small); font-weight: var(--weight-strong); letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint);
+}
+hk-sort { display: flex; min-width: 0; }
+hk-sort > button {
+    display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; padding: var(--space-1) 0; border: 0; background: none;
+    color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; transition: color var(--motion-quick);
+}
+/* Its words give its baseline, never its sign (which comes first in a name set to the right). */
+hk-sort > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: baseline; }
+hk-sort > button:hover, hk-sort:not([aria-sort="none"]) > button { color: var(--text); }
+hk-sort .hk-icon { width: 14px; height: 14px; }
+hk-sort.hk-end > button { flex-direction: row-reverse; }
+/* The search field in the head row, beside the first column's name (.hk-head-cell holds both): the
+   field small (.hk-search.small, 32), in its own type, not the names'; the head row grows to 48. */
+hk-picks:has(> .hk-list-head .hk-search), .hk-list:has(> .hk-list-head .hk-search) { --hk-head-height: 48px; }
+/* Its texts on one baseline, the names' and a sort menu's of a larger type alike; the field, the
+   tallest, fills the row between 8 above and 8 below, so the line is in the row's middle. */
+.hk-list-head:has(.hk-search) { align-items: baseline; padding-block: var(--space-2); }
+.hk-list-head:has(.hk-search) > .hk-check { align-self: center; }
+/* With a sort menu and no field, the row stays centred and the names and the menu are placed by
+   their letters, each box trimmed to its capitals: every middle is the row's, and the menu's larger
+   type sits within a pixel of the names' baseline. */
+.hk-list-head:has(> .hk-sort-menu:not([hidden])):not(:has(.hk-search)) > :not(.hk-check, .hk-sort-menu),
+.hk-list-head:not(:has(.hk-search)) > .hk-sort-menu [data-menu-value] { text-box: trim-both cap alphabetic; }
+.hk-head-cell { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+.hk-head-cell > hk-sort { flex: none; }
+.hk-head-cell > .hk-search { flex: 0 1 260px; }
+/* In a box with the house scrollbar, the end column keeps clear of the bar (which starts below the
+   head row: scrollbar.js). */
+.hk-scroll :is(.hk-list-head, .hk-row) { padding-right: var(--space-5); }
+/* A row, or what it holds, scrolled into sight (Tab to its tick box, a script) stops below the head
+   row, never under it. */
+.hk-row { scroll-margin-top: calc(var(--hk-head-top, 0px) + var(--hk-head-height)); transition: background var(--motion-quick), color var(--motion-quick), opacity var(--motion); }
+.hk-row * { scroll-margin-top: calc(var(--hk-head-top, 0px) + var(--hk-head-height) + var(--hk-row-height, 64px) / 2); }
+/* A list in groups (each data-pick-group): a heading line over each group's rows — its tick box
+   in the rows' box column picking that group alone, the heading with a grey line of facts on its
+   baseline, the group's own actions at the end. In full at rest, as the head row's box. Without
+   picking (groups that share one grid, Manhwara's queue), the heading starts at the list's edge,
+   on the line of the screen's title and the rows' own, not where a row's content does. */
+.hk-group + .hk-group { margin-top: var(--space-5); }
+/* The heading and the actions' words on one baseline, the line they make centred in the 48; the
+   tick box on the heading's letters (the box beside a heading, .hk-on-heading). Centring all three
+   put the actions' words 1.5 px off the heading's at 18 against 14. */
+.hk-group-head {
+    display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: baseline; align-content: center; column-gap: var(--space-3);
+    height: 48px; padding: 0 var(--space-2) 0 var(--space-3);
+}
+.hk-group-head:not(:has(> .hk-check)) { grid-template-columns: minmax(0, 1fr) auto; padding-left: 0; }
+.hk-group-title { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
+.hk-group-title > .hk-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A line between rows, none under the last: each row's line at its top (the first's under the
+   head row). With no head row, a part that holds the list may take the first row's line away
+   (--hk-first-line: 0; a group of settings, whose heading has no line under it). */
+.hk-row { border-top: 1px solid var(--hairline); }
+.hk-list > .hk-row:first-child { border-top-width: var(--hk-first-line, 1px); }
+/* Two kinds of list. On the page, scrolled with it: each row rounded, so its line curves down at
+   its ends and the hover (a surface) and a picked row's tint are rounded too. In a scrolling box of
+   its own (.hk-scroll): the box on a ground of its own, the head row on it, the rows square from
+   edge to edge, the hover the faint ink — a surface would not show on that ground. A part that
+   places the list on that surface hands it the faint ink (--hk-row-hover: a group of settings). */
+.hk-row { border-radius: var(--radius-small); }
+.hk-row:hover { background: var(--hk-row-hover, var(--surface-low)); }
+.hk-scroll:has(> .hk-scroll-area > :is(hk-picks, .hk-list)) { border-radius: var(--radius); background: var(--surface-low); overflow: hidden; }
+.hk-scroll :is(hk-picks, .hk-list) { --hk-list-bg: var(--surface-low); }
+.hk-scroll .hk-row { border-radius: 0; }
+.hk-scroll .hk-row:hover { background: var(--hover); }
+.hk-row.hk-row[data-hk-picked] { background: var(--accent-soft); }
+/* A row faint: its switch off (by itself, no app code), or its thing unavailable (aria-disabled on
+   the row, its words saying so, each greyed control its reason). Its words in full ink at 60 %, the
+   lowest tried that keeps 4.5:1 on a row's every ground in the shipped themes and a pale one: such a
+   row still opens and switches back, so WCAG 1.4.3 does not excuse it (50 % is 4.04). Only the colour,
+   so the picture, the switch, the buttons and the hover stay as they are; grey words set their own
+   and stay too (faded, they fall under 3:1). */
+.hk-row.hk-row:is([aria-disabled="true"], [data-hk-off]),
+.hk-row.hk-row:is([aria-disabled="true"], [data-hk-off]) .hk-ink { color: color-mix(in srgb, var(--text) 60%, transparent); }
+/* A row moved by hand (order.js): its handle in a column of 24 after the tick box, 8 from what
+   follows it, the head row keeping the room (.hk-order-room). Faint at rest, full under the pointer.
+   Lifted, the row stands on the raised surface over the others and under the head row; while one
+   is, the rest glide out of its way. On release nothing glides, so the app's writing shows no jump. */
+hk-handle { display: grid; place-items: center; width: 24px; }
+.hk-order-handle.hk-order-handle { width: 24px; height: 32px; color: var(--text-faint); cursor: grab; touch-action: none; }
+.hk-order-handle[aria-disabled="true"].hk-order-handle { cursor: default; }
+:is(.hk-list-head, .hk-row) > :is(hk-handle, .hk-order-room) + * { margin-left: calc(var(--space-2) - var(--hk-gap)); }
+html.hk-ordering, html.hk-ordering * { user-select: none !important; cursor: grabbing !important; }
+html.hk-ordering .hk-row { transition: translate var(--motion-quick) var(--ease); }
+html.hk-ordering .hk-row.hk-lifted { position: relative; z-index: 1; background: var(--surface-high); box-shadow: var(--shadow); transition: none; }
+/* The pick menu (picks.js): a ⌄ beside the head row's tick box, 14 in a room 16 as high as the
+   head row's 40, in the box's own column, which is 36 where a list has it, head and rows alike, so
+   names and titles keep one line. Grey at rest, as the head's names; full under the pointer and open. */
+.hk-list-head:has(> .hk-pick-menu) > .hk-check { grid-area: 1 / 1; }
+.hk-pick-menu {
+    grid-area: 1 / 1; justify-self: end; display: inline-grid; place-items: center; width: 16px; height: 40px;
+    padding: 0; border: 0; border-radius: var(--radius-small); background: none; color: var(--text-muted); cursor: pointer;
+}
+.hk-pick-menu .hk-icon { width: 14px; height: 14px; }
+.hk-pick-menu:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]) { color: var(--text); }
+/* Said to a screen reader, seen by no one. */
+.hk-order-said { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The title and at most one grey line under it, cut short rather than wrapped. */
+.hk-row-text { display: grid; gap: 2px; min-width: 0; }
+.hk-row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A picture at a row's start, in the first column with the title (.hk-row-main holds both), so the
+   column's name in the head row, and a group's heading, stand over the picture.
+   A cover, as Manhwara's library and New chapters (.cell-title img): 36 × 50, 6 px corners, no
+   ground, 14 px before the title, 8 px above and below it, so the row is 67 high with its line;
+   the title beside it in weight 600; the space from the tick box to it is the list's
+   --hk-tick-to-picture, 20 as New chapters, 28 in Manhwara's library. Its box keeps its size
+   while it loads or fails. It says nothing to a screen reader (alt=""): the title names the thing.
+   A letter in a circle where a thing has no picture of its own, as Prospera's entries
+   (EntriesScreen.kt): 38 across on the raised surface, its first letter grey, 14 px, weight 500,
+   its capitals in the circle's middle, 12 px before the title. */
+.hk-row:has(> .hk-row-main > .hk-picture) { height: auto; min-height: var(--hk-row-height, 64px); }
+/* The typed words marked in a title: the accent, no ground, the weight kept, so the title keeps its width. */
+.hk-row-text mark, .hk-cover-title mark { background: none; color: var(--accent); font-weight: inherit; }
+.hk-row-main { display: flex; align-items: center; gap: 14px; min-width: 0; padding-block: 8px; }
+.hk-row-main:has(> .hk-picture) > .hk-row-text > :first-child { font-weight: var(--weight-strong); }
+.hk-row > .hk-check + .hk-row-main,
+:is(hk-picks, .hk-list):has(.hk-row-main > .hk-picture, .hk-cover) .hk-list-head > :is(.hk-check, .hk-pick-menu) + * {
+    margin-left: calc(var(--hk-tick-to-picture, 20px) - var(--hk-gap));
+}
+:is(hk-picks, .hk-list):has(.hk-row-main > .hk-picture) .hk-group-head > .hk-check + * { margin-left: calc(var(--hk-tick-to-picture, 20px) - var(--space-3)); }
+.hk-picture { flex: none; display: block; width: 36px; height: 50px; border-radius: 6px; object-fit: cover; }
+.hk-row-main:has(> .hk-letter) { gap: var(--space-3); }
+.hk-row-main:has(> .hk-letter) > .hk-row-text > :first-child { font-weight: inherit; }
+.hk-picture.hk-letter {
+    display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--hk-raised-ground, var(--surface-high));
+    font-size: var(--type-body); font-weight: 500; line-height: 1; color: var(--text-muted);
+}
+.hk-letter > span { text-box: trim-both cap alphabetic; }
+/* A row that opens its thing: .hk-row-main a link (an <a href>, where the thing has an address)
+   or a button, holding the picture and the title — on a card the same; on a cover, the picture
+   and the title each one. Only they open it, never the row's empty space; the tick box still picks
+   alone. Under the pointer the title is in the accent; on a cover, the pointer anywhere on it, on
+   what stands over its picture too (a tick box, a status picker), and its picture a little larger. */
+/* (:where, so the part's own type — a cover title's weight, set later — still holds.) */
+:where(a, button):is(.hk-row-main, .hk-cover-title) {
+    justify-self: start; max-width: 100%; border: 0; background: none; color: inherit; font: inherit;
+    text-align: start; text-decoration: none; cursor: pointer;
+}
+:where(a, button).hk-row-main { padding-inline: 0; }
+:where(a, button).hk-cover-title { align-self: start; padding: 0; }
+:where(a, button).hk-cover-picture { cursor: pointer; }
+:is(a, button).hk-row-main:hover > .hk-row-text > :first-child, :is(a, button).hk-cover-title:hover,
+.hk-cover-card:has(> .hk-cover:hover > :is(a, button).hk-cover-picture) :is(a, button).hk-cover-title { color: var(--accent); }
+.hk-row .hk-end, .hk-list-head .hk-end { justify-self: end; text-align: right; }
+.hk-row .hk-figures:not(.hk-faint, .hk-ink) { color: var(--text-muted); }
+/* A bar in a row's cell (.hk-row-bar), Manhwara's queue: progress or a share, then 12 on its figures
+   in a room of their own, set right, so a count changing never changes the bar's length. A share's
+   full length is what that room leaves. */
+.hk-row-bar { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.hk-row-bar > .hk-figures { flex: none; width: var(--hk-bar-count, 76px); margin-left: auto; text-align: right; white-space: nowrap; }
+.hk-row-bar > .hk-rank { flex: none; width: calc(var(--value, 0) * (100% - var(--hk-bar-count, 76px) - var(--space-3))); }
+/* A row that opens in place to its sub-rows (.hk-row-group holds both), Manhwara's queue. Its toggle
+   in the first column, › turned to ⌄ by aria-expanded (picks.js keeps it), the row opened on a
+   surface; under it the sub-rows in a scrolling box of their own, 4 below and 8 above the next row,
+   starting one column in, so their words start where the title does. Values of the outer list that
+   are its own stop at the box. */
+.hk-row-toggle > .hk-icon { transition: rotate var(--motion-quick); }
+.hk-row-toggle[aria-expanded="true"] > .hk-icon { rotate: 90deg; }
+/* Open by the group's data-open, which follows the toggle whoever turns it (picks.js): :has() over
+   the toggle made a press work out the list's rows' style again (H7). Folding back (data-folding),
+   its box is kept shown, in its own display, a box that scrolls (as a block its bar found nothing
+   to scroll and hid, and a hidden changing in the list restyled all of it, H7); its row's ground
+   eases back with the fold, from the press, as the chevron turns. */
+.hk-row-group[data-open] > .hk-row { background: var(--surface-low); }
+.hk-row-group:not([data-open], [data-folding]) > .hk-sub-rows { display: none; }
+.hk-sub-rows {
+    max-height: var(--hk-sub-rows-height, 360px); margin: var(--space-1) 0 var(--space-2) calc(32px + var(--hk-column-gap, var(--space-3)));
+    --hk-head-top: 0px;
+}
+.hk-sub-rows .hk-row:first-child { border-top: 0; }
+.hk-sub-rows .hk-row > :first-child { font-weight: var(--weight-strong); }
+/* A sub-row's words stay on one line, cut with "…" where its column is narrower than they are. */
+.hk-sub-rows .hk-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Opened or closed by its toggle, the sub-rows unfold or fold back by FLIP in --motion (H7, C;
+   folding.js moves them): its time held here, as the group's transition of nothing, so Off, and a kind
+   switched off, reach it as any other. */
+.hk-row-group { transition: none var(--motion) var(--ease); }
+
+/* A row's tick box, on the desktop: faint at rest; in full on hover or when the keys reach it, and
+   on every row once one is ticked. A box the pointer pressed keeps focus quietly and goes faint
+   with the rest. */
+hk-picks :is(.hk-row, .hk-card, .hk-cover-card) .hk-check { opacity: 0.35; user-select: none; transition: opacity var(--motion-quick), background var(--motion) var(--ease), border-color var(--motion) var(--ease); }
+/* Half on a card, whose picture glows behind it; none on a cover, until the pointer is over it. */
+hk-picks .hk-card .hk-check { opacity: 0.5; }
+hk-picks .hk-cover-card .hk-check { opacity: 0; }
+hk-picks :is(.hk-row, .hk-card, .hk-cover-card):is(:hover, :has(.hk-check:focus-visible:not([data-hk-quiet]))) .hk-check,
+hk-picks[data-hk-any-picked] :is(.hk-row, .hk-card, .hk-cover-card) .hk-check.hk-check.hk-check { opacity: 1; }
+/* While a drag picks rows, nothing on the page is selected as text. */
+html.hk-picking, html.hk-picking * { user-select: none !important; }
+
+/* Other kinds of list, from Manhwara's library; a view switch (.hk-icons) may offer several. The
+   same head row stands over each: its pick-all, the search, and the sort (a menu, .hk-sort-menu,
+   where no column names stand), 8 above the first card. */
+.hk-list-head:has(+ :is(.hk-card-list, .hk-cover-grid) > :not([hidden])) { margin-bottom: var(--space-2); }
+/* Cards (Manhwara's banners): one a line, 10 apart, each on a surface with an edge, 116 high at
+   least; the tick box, the picture (64 × 90, 9 px corners, a shadow under it, 18 before the text),
+   the title of up to two lines in the heading's size (Manhwara's 17 is off the scale), a grey
+   line under it 6 below, and the card's own controls at its end. Picked, its edge is the accent. */
+.hk-card-list { display: flex; flex-direction: column; gap: 10px; }
+.hk-card-list > .hk-card {
+    position: relative; isolation: isolate; overflow: hidden;
+    display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: var(--space-4);
+    min-height: 116px; padding: var(--space-3) 18px var(--space-3) var(--space-4);
+    transition: border-color var(--motion-quick), opacity var(--motion);
+}
+/* A list that does not pick has no tick box: the picture first, at the card's inset. */
+.hk-card-list > .hk-card:not(:has(> .hk-check)) { grid-template-columns: minmax(0, 1fr) auto; }
+.hk-card-list > .hk-card.hk-card[data-hk-picked] { border-color: var(--accent); }
+.hk-card .hk-row-main { gap: 18px; padding-block: 0; }
+.hk-card .hk-picture { width: 64px; height: 90px; border-radius: 9px; box-shadow: 0 6px 16px rgb(0 0 0 / 0.45); }
+.hk-card .hk-row-text { gap: 6px; }
+:is(.hk-card .hk-row-main, .hk-card) > .hk-row-text > :first-child {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal;
+    font-size: 16px; font-weight: 650; line-height: 1.25; /* Manhwara's cards: a step under the section heading's 18 */
+}
+/* A card's picture, blurred and dimmed behind it, fading out towards its end; clearer under the pointer.
+   Dimmed on a dark theme; on a light one kept bright and faded instead (--art-dim, --art-fade, theme.js), so dark words read over it. */
+.hk-card-art {
+    position: absolute; inset: -40px; z-index: -1; background: var(--hk-art) center 30% / cover;
+    filter: blur(28px) saturate(140%) brightness(var(--art-dim)); opacity: calc(0.85 * var(--art-fade)); transition: opacity var(--motion);
+    mask-image: linear-gradient(90deg, #000 30%, transparent 85%);
+}
+.hk-card:hover > .hk-card-art { opacity: var(--art-fade); }
+/* Cards in one row (.hk-one-row, H5, item 11; Manhwara's Continue reading): side by side, as many as
+   fit at --hk-card-width (Manhwara's 340), 20 apart as the cover grid's across, the rest not drawn
+   (columns.js marks them data-hk-past, as for covers). A card a third of the line wide has no room
+   for a column at its end, so its own controls stand under its text, 6 below the grey line, and the
+   title has the line's width. A button cannot stand in the link holding picture and title, so there
+   each is an opener of its own, as on a cover (a.hk-picture holding its img, an <a> first in the
+   .hk-row-text): the card's grid the picture and the text alone, 18 apart (its gap 16, the text 2 in).
+   Under the pointer on either, the title in the accent. The controls are not cut as a line of words
+   is, so their focus rings show. */
+.hk-card-list.hk-one-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--hk-card-width, 340px), 1fr)); gap: 20px; }
+.hk-card-list.hk-one-row > .hk-card { grid-template-columns: 20px auto minmax(0, 1fr); }
+.hk-card-list.hk-one-row > .hk-card:not(:has(> .hk-check)) { grid-template-columns: auto minmax(0, 1fr); }
+.hk-one-row > .hk-card > .hk-row-text { margin-inline-start: 2px; }
+:where(.hk-one-row > .hk-card > .hk-row-text) > :not(:first-child, .hk-secondary) { overflow: visible; }
+.hk-card > .hk-picture > img { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.hk-card > a.hk-picture { cursor: pointer; }
+.hk-card > .hk-row-text > a:first-child { justify-self: start; max-width: 100%; color: inherit; text-decoration: none; }
+.hk-card > .hk-row-text > a:first-child:hover, .hk-card:has(> a.hk-picture:hover) > .hk-row-text > a:first-child { color: var(--accent); }
+/* A grid of covers: as many a line as fit at 176 px or more (--hk-cover-width), 26 apart down and
+   20 across; each cover 5 : 7 with 12 px corners and a shadow under it, the title under it in at
+   most two lines, then the card's own at its foot. The tick box stands on the cover at its
+   top left, on a dark ground, 9 down so its middle (20 high) is a badge's (22 high, 8 down); a
+   corner (.hk-corner) holds a badge at its top right, or with .hk-bottom a sign (.hk-sign) at its
+   bottom right. Picked, an accent ring 2 outside the cover. */
+.hk-cover-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--hk-cover-width, 176px), 1fr)); gap: 26px 20px; }
+/* One row (.hk-one-row, H5; a shelf's): the grid's first line alone, as many covers as fit, at their
+   width whether the line is full or not; those past it not drawn, so out of the Tab order too. CSS
+   cannot know where the line ends, so columns.js counts its tracks and marks each cover past them
+   data-hk-past. Cards in one row the same (above, with the cards). */
+:is(.hk-cover-grid, .hk-card-list).hk-one-row > [data-hk-past] { display: none; }
+.hk-cover-card { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; transition: opacity var(--motion); }
+.hk-cover { position: relative; }
+.hk-cover-picture {
+    display: block; width: 100%; aspect-ratio: 5 / 7; overflow: hidden; padding: 0; border: 0; border-radius: var(--radius);
+    background: var(--surface-high); box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+}
+/* The cover large (.hk-large, H5 item 12): a detail screen's, its column's width, 18 corners and the
+   kit's deep shadow; a grid's 12 and its lighter shadow stay the grid's, where covers stand close. */
+.hk-cover-picture.hk-large { border-radius: var(--radius-large); box-shadow: var(--shadow); }
+.hk-cover-picture > img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform var(--motion); }
+.hk-cover:hover > .hk-cover-picture:not(.hk-large) > img { transform: scale(1.03); }
+.hk-cover-card.hk-cover-card[data-hk-picked] .hk-cover-picture { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hk-cover > .hk-check { position: absolute; top: 9px; left: var(--space-2); }
+.hk-corner { position: absolute; top: var(--space-2); right: var(--space-2); }
+.hk-corner.hk-bottom { top: auto; right: 7px; bottom: 7px; }
+.hk-corner.hk-start { right: auto; left: var(--space-2); }
+/* A status picker on a cover (.hk-corner.hk-start, H5 item 10; the list's Status on the cover): a
+   chip, drawn as a badge on a cover is: 22 high, 12 px 700, its words 7 in, the badge's shadow, its
+   middle 19 down as the tick box's and the badge's; solid in the status's hue with the dark words on
+   a colour, no dot, ⌄ at 70 %, lighter under the pointer. With no status, the sign's black at 60 %
+   and white words after a + icon, seen only under the pointer, on the card's focus or while its
+   menu is open. At most the cover's width less its 8 each side, a long name cut with "…". */
+.hk-cover > hk-status.hk-corner { z-index: 1; max-width: calc(100% - 2 * var(--space-2)); }
+.hk-cover > hk-status.hk-corner > .hk-status-pill {
+    gap: 3px; height: 22px; padding: 0 5px 0 7px; background: var(--hk-swatch, var(--text-muted)); color: var(--on-accent);
+    font-size: var(--type-small); font-weight: var(--weight-title); box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
+}
+.hk-cover > hk-status.hk-corner > .hk-status-pill:is(:hover, [aria-expanded="true"]) { background: color-mix(in srgb, var(--hk-swatch, var(--text-muted)) 88%, #fff); }
+.hk-cover > hk-status.hk-corner > .hk-status-pill > .hk-swatch { display: none; }
+.hk-cover > hk-status.hk-corner > .hk-status-pill > .hk-icon { width: 12px; height: 12px; }
+.hk-cover > hk-status.hk-corner:is([value=""], :not([value])) { opacity: 0; transition: opacity var(--motion); }
+.hk-cover-card:is(:hover, :has(:focus-visible)) hk-status.hk-corner, .hk-cover > hk-status.hk-corner[data-hk-open] { opacity: 1; }
+.hk-cover > hk-status.hk-corner:is([value=""], :not([value])) > .hk-status-pill { background: rgb(0 0 0 / 0.6); color: #fff; }
+.hk-cover > hk-status.hk-corner:is([value=""], :not([value])) > .hk-status-pill:is(:hover, [aria-expanded="true"]) { background: rgb(0 0 0 / 0.72); }/* A sign on a picture (Manhwara's sync mark, a change waiting to sync; H3): 26 round, black at 60 %,
+   a white icon 15, the same on every theme as the picture under it is; its words its aria-label,
+   shown as a tooltip, as an icon button's. On a cover in .hk-corner.hk-bottom. */
+.hk-sign { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%; background: rgb(0 0 0 / 0.6); color: #fff; }
+.hk-sign > .hk-icon { width: 15px; height: 15px; }
+.hk-cover-title { overflow: hidden; font-weight: var(--weight-strong); line-height: 1.3; }
+/* What follows the title stands at the card's foot: the cards of a line are as tall as its
+   tallest, so it lines up across the line, and leaves room under a title only where one beside it
+   takes two lines (a room of two lines kept on every card left an empty line under most). */
+.hk-cover-card > .hk-cover-title + * { margin-top: auto; }
+/* A button title's words are in a span, which takes the clamp. */
+.hk-cover-title:not(button), button.hk-cover-title > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* While loading: a placeholder in each place the list will fill, so nothing below moves when it
+   comes — the row, card or cover card itself with its texts blank (.hk-waiting), seen as one
+   block on a surface; and, while a query runs again, the rows it last showed kept, faint
+   (aria-busy on what holds them). */
+.hk-waiting { border-radius: var(--radius); background: var(--surface-low); }
+.hk-waiting > * { visibility: hidden; }
+.hk-row.hk-waiting { border-top-color: transparent; border-radius: var(--radius-small); }
+.hk-card.hk-waiting { border-radius: var(--radius-large); }
+/* It shows at once as the load starts, fading in (120), and a faint light passes over it every
+   1.6 s for as long as it stands, which is only while loading (H7, D; the owner's word, 2026-11-24;
+   at once, not after a 300 ms wait, 11-25). Only opacity and the light's translate move. Under
+   Off it shows still. A busy list's faint leaves it be (below): it is pale enough. */
+.hk-waiting { position: relative; overflow: hidden; animation: hk-waiting-in var(--motion-quick) var(--ease); }
+.hk-waiting::after { content: ""; position: absolute; inset: 0; translate: -100% 0; pointer-events: none;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 6%, transparent), transparent);
+    animation: hk-shimmer var(--motion-shimmer) ease-in-out infinite; }
+@keyframes hk-waiting-in { from { opacity: 0; } }
+@keyframes hk-shimmer { to { translate: 100% 0; } }
+/* A page waiting (H7, D, Manhwara's ask): where a reader's pages will stand, a chapter opened cold
+   shows one page as a placeholder, the reader's width and a page's usual height (--hk-page-ratio,
+   its width over its height, 0.7 unless the app says), with what is coming on it: the chapter's
+   title (strong) and a .hk-note, "Loading…", centred. role="status" on it. */
+.hk-waiting.hk-page-waiting { display: grid; place-content: center; gap: var(--space-1); width: 100%; aspect-ratio: var(--hk-page-ratio, 0.7);
+    padding: var(--space-4); border-radius: var(--radius-small); text-align: center; }
+.hk-waiting.hk-page-waiting > * { visibility: visible; }
+.hk-page-waiting > strong { font-weight: var(--weight-strong); }
+[aria-busy="true"] > :is(.hk-row, .hk-row-group, .hk-card, .hk-cover-card):not(.hk-waiting) { opacity: 0.5; }
+
+/* A badge: a count or a word on a thing, in the accent's tint; on a picture (.hk-on-picture), the
+   accent itself; in a button, a chip or a grey line smaller (.small), so it keeps its height; grey
+   once seen (.seen, the app's to set). */
+.hk-badge {
+    display: inline-block; flex: none; min-width: 30px; height: 22px; padding: 0 7px; border-radius: var(--radius-pill);
+    background: var(--accent-soft); color: var(--accent); font-size: var(--type-small); font-weight: var(--weight-title); line-height: 22px;
+    text-align: center; font-variant-numeric: tabular-nums;
+}
+/* The amber badge (.warn), a change the owner did not make that asks a look (Manhwara's chapter
+   updated on the site; H3): the amber on its tint, as the accent is on its own. Not on a picture. */
+.hk-badge.warn { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
+.hk-badge.hk-on-picture { background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 8px rgb(0 0 0 / 0.4); }
+.hk-badge[hidden] { display: none; }
+/* Small (.small), for a button, a chip or a grey line (a row's .hk-secondary), so it keeps its height. */
+.hk-badge.small { min-width: 0; height: 18px; padding: 0 6px; font-size: var(--type-caption); line-height: 18px; }
+/* On the words' baseline, its margin box 16 high, under the line's own, so it never makes it higher. */
+.hk-secondary .hk-badge { margin-block: -1px; }
+.hk-badge.seen { background: var(--hairline); color: var(--text-faint); }
+/* On an icon's corner (.hk-on-icon, H5: the bell's count), the accent itself, as on a picture but
+   with no shadow (it stands on the bar's ground, not on art): 16 high and at least as wide, 11 px
+   (from 18: it hid the bell's top half, the owner's word, 11-23), over the icon's top right
+   corner, 6 above the icon and its end 8 past the icon's — on the bar's button of 40 top 4,
+   right 2; on a rail's block, its icon 22, the same from the icon. Held at its end, it grows over
+   the icon as its figures do, never toward the next button. The button's pointer and press are
+   the button's. */
+:is(.hk-icon-button, .hk-place):has(> .hk-badge.hk-on-icon) { position: relative; }
+.hk-badge.hk-on-icon {
+    position: absolute; top: 4px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; background: var(--accent); color: var(--on-accent);
+    font-size: var(--type-caption); line-height: 16px; text-shadow: none; pointer-events: none;
+}
+.hk-place > .hk-badge.hk-on-icon { top: 2px; right: 13px; }
+
+/* A sort menu's button, where no column names stand (a head row over cards): the order's arrow,
+   the sort's name, ⌄, grey until the pointer is over it; as wide as its words. */
+.hk-sort-menu {
+    display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-small);
+    background: transparent; color: var(--text-muted); font: var(--weight-regular) var(--type-body) var(--font);
+    letter-spacing: normal; text-transform: none; transition: background var(--motion-quick), color var(--motion-quick);
+}
+.hk-sort-menu:hover { background: var(--hairline-strong); color: var(--text); }
+.hk-sort-menu .hk-icon { width: 14px; height: 14px; }
+.hk-sort-menu [data-menu-value] { white-space: nowrap; }
+/* The arrow first, yet the button's baseline its words' (a flex box takes its first item's): a
+   letter of no width beside the arrow gives the sign the words' baseline, so the button sits on a
+   line of texts by its words. */
+.hk-sort-sign { display: inline-flex; align-items: center; }
+.hk-sort-sign::before { content: '\200b'; }
+/* At a head row's end, against it, so only its inner edge moves as the name changes. */
+.hk-list-head > .hk-sort-menu { justify-self: end; }
+/* The sort over a list — its menu's button, or the direction button alone — at the end of its
+   line, whichever line the tools wrap to (its own margin, not a spring, which would stay on the
+   first), its signs where they always are (nothing mirrored). Its room is the longest name's, a
+   hidden copy of the button (.hk-sort-room, layers.js), so the line wraps on that; the button as
+   wide as its words against the line's end, and its menu opens from the group's end. Where the
+   group starts a line (.hk-start), against the line's start. Beside chips, on their line or on the
+   tools' second line under them, the menu's button keeps its own look, unoutlined as Clear filters
+   is (it orders the list, the chips narrow it; 2026-11-08), at their height, its ground under the
+   pointer Clear filters'. Or, the project's pick (.hk-outlined on the group), outlined as the chips
+   are, one of them on their line; its room alike, so the line wraps on its true width. */
+.hk-sort-group { display: inline-grid; justify-items: end; align-items: center; margin-left: auto; }
+.hk-sort-group > * { grid-area: 1 / 1; }
+.hk-sort-group > .hk-sort-room { visibility: hidden; }
+.hk-sort-group.hk-start { justify-items: start; margin-left: 0; margin-right: auto; }
+:is(.hk-list-tools:has(> hk-filter, > hk-chips), .hk-list-tools:has(> hk-filter, > hk-chips) + .hk-list-tools) > .hk-sort-group > .hk-sort-menu:hover { background: var(--hover); }
+:is(.hk-list-tools:has(> hk-filter, > hk-chips), .hk-list-tools:has(> hk-filter, > hk-chips) + .hk-list-tools) > .hk-sort-group.hk-outlined > .hk-sort-menu {
+    gap: var(--space-2); border: 1px solid var(--hairline-strong); border-radius: var(--radius-pill); padding: 0 var(--space-3);
+}
+hk-sort-direction { display: inline-flex; flex: none; }
+/* The menu's orders, under its hairline: items as the sorts are. */
+.hk-sort-orders { display: flex; flex-direction: column; }
+
+/* An empty list keeps its heading and head row, and says in one centred line what would be here
+   and how it gets here; a button under it where the how is one action. Small (.small: a group's,
+   under its heading line) 24 above and below; in a layer (.hk-in-layer: a list in a layer's) 22
+   above, 26 below, 8 at the sides, its line faint. */
+.hk-empty { display: grid; justify-items: center; gap: var(--space-3); padding: var(--space-7) var(--space-3); text-align: center; }
+.hk-empty > p { margin: 0; color: var(--text-muted); }
+.hk-empty.small { padding-block: var(--space-5); }
+.hk-empty.hk-in-layer { padding: 22px var(--space-2) 26px; }
+.hk-empty.hk-in-layer > p { color: var(--text-faint); }
+
+/* A list in a layer (.hk-in-layer on the list; H5, items 20 and 4 of the walk-through): in a panel
+   or a dialog over the screen, the page list's parts set in it (the owner's (a), 11-22). The panel
+   on --surface, a dialog's ground, not the menus' lighter one (so a letter in a circle stands from
+   it). Rows 6 in from the layer's edge, rounded, a hairline over each curving at its ends, under the
+   pointer one surface up, as a page list's, and what stands on that surface at rest there (a
+   letter's circle, a button on its own ground) one further up, on --surface-variant, its own hover
+   a touch of ink over it, so nothing sinks into the row (the owner's word, 11-23): the row hands
+   them --hk-raised-ground and --hk-raised-hover, never their look; 66 high with one grey line under the title, 78 with
+   two, the grey lines 12 px muted; the cover the page's, 36 × 50 at radius 6, the title 14 from it;
+   12 in at a row's start, 8 at its end. What stands at a row's end in a .hk-row-end, 8 apart (a
+   status in a column 132 wide, starting at one line on every row), or a .hk-row-end-swap (below,
+   a column 104 wide). Rows that scroll (a .hk-scroll around them) show
+   whole rows, the bar saying there are more: 396 at most (six of 66), 390 where its rows have two
+   grey lines (five of 78; the owner's word, 11-23), then the kit's bar, 12 kept for it while it is there; a short window shortens them
+   further where the layer is a column. Over the rows its heading line as a page list's top: the
+   heading 18 px 600, its count after it at the same size, muted, figures of one width; 12 in. Its
+   groups 12 apart, their heading lines 44 high, the heading 14 px 600 in full ink, one action at
+   the end at its own size, 32 high, 14 px, as a shelf's (See all, or a quiet button acting here in
+   See all's look, .hk-on-heading), 4 from the end. Rows chosen from a field (role="option", the
+   field keeping focus: the global search) shaded on the chosen one (aria-selected) as under the
+   pointer, with ↵ at its end, its room kept on every row so nothing moves as the choice does.
+   Nothing written in it yet, it takes no room. Its foot (.hk-list-foot) the layer's whole width
+   under a hairline: a link 40 high, 13 px (See all in its form at a foot, .hk-in-foot; any other
+   in the accent, a count before it muted), then the app's setting where it has one, a setting row
+   in its form at a foot (.hk-in-foot). Empty: the empty list's one centred line in its form in a
+   layer (.hk-empty.hk-in-layer). */
+.hk-popover[popover]:has(> .hk-list.hk-in-layer) { background: var(--surface); }
+.hk-in-layer { --hk-layer-inset: 6px; }
+/* A column, so its rows' scroll gives way to what holds it; set in by --hk-list-inset (its padding,
+   0 by itself), which what holds it sets where its own edge gives no room (the search popup). */
+.hk-list.hk-in-layer { display: flex; flex-direction: column; padding: var(--hk-list-inset, 0); }
+.hk-in-layer > .hk-list-title { align-items: baseline; gap: var(--space-2); padding: 10px var(--space-2) 12px var(--space-3); }
+.hk-in-layer > .hk-list-title > :first-child { flex: none; min-width: 0; margin: 0; font-weight: var(--weight-strong); font-size: var(--type-heading); }
+.hk-in-layer > .hk-list-title > .hk-list-count { font-size: var(--type-heading); color: var(--text-muted); }
+.hk-in-layer .hk-group + .hk-group { margin-top: var(--space-3); }
+.hk-in-layer .hk-group-head { display: flex; align-items: center; justify-content: space-between; height: 44px; gap: var(--space-3); padding: 0 var(--space-1) 0 var(--space-3); }
+.hk-in-layer .hk-group-head > :first-child { margin: 0; font-size: var(--type-body); font-weight: var(--weight-strong); color: var(--text); }
+.hk-in-layer .hk-row {
+    --hk-row-height: 66px; display: flex; align-items: center; gap: var(--space-3); height: auto; min-height: var(--hk-row-height); padding: 0 var(--space-2) 0 var(--space-3);
+    border-top: 1px solid var(--hairline); border-radius: var(--radius-small);
+}
+.hk-in-layer .hk-row:has(> .hk-row-main > .hk-row-text > :nth-child(3)) { min-height: 78px; }
+.hk-in-layer .hk-row:is(:hover, [aria-selected="true"]) { background: var(--surface-high);
+    --hk-raised-ground: var(--surface-variant); --hk-raised-hover: color-mix(in srgb, var(--surface-variant) 90%, rgb(var(--ink))); }
+.hk-in-layer .hk-row[role="option"]::after { content: "↵" / ""; visibility: hidden; }
+.hk-in-layer .hk-row[aria-selected="true"]::after { visibility: visible; }
+.hk-list.hk-in-layer:empty { display: none; }
+.hk-in-layer .hk-row > .hk-row-main { flex: 1; padding-block: 7px; color: inherit; text-decoration: none; }
+.hk-in-layer .hk-row-text > :not(:first-child) { font-size: var(--type-small); color: var(--text-muted); }
+.hk-in-layer .hk-row-end:has(> hk-status) { width: 132px; }
+.hk-in-layer > .hk-scroll { flex: 0 1 auto; max-height: 396px; }
+.hk-in-layer > .hk-scroll:has(.hk-row > .hk-row-main > .hk-row-text > :nth-child(3)) { max-height: 390px; }
+.hk-in-layer > .hk-scroll:has(> hk-scrollbar:not([hidden])) > .hk-scroll-area { padding-right: var(--space-3); }
+.hk-row-end { display: flex; flex: none; align-items: center; gap: var(--space-2); }
+.hk-list-foot { display: flex; flex-direction: column; margin: 6px calc(-1 * var(--hk-layer-inset)) calc(-1 * var(--hk-layer-inset)); border-top: 1px solid var(--hairline); }
+.hk-list-foot > a:not(.hk-see-all) {
+    display: flex; align-items: center; justify-content: center; gap: var(--space-1); height: 40px;
+    color: var(--accent); font-size: var(--type-secondary); text-decoration: none;
+}
+.hk-list-foot > a:not(.hk-see-all):hover { background: var(--hover); }
+.hk-list-foot > a:not(.hk-see-all) > span:first-child { color: var(--text-muted); }
+
+/* The selection bar, while rows are picked: how many, Clear, the actions on them, floating at the
+   window's foot over whatever is there; nothing in the list moves as it comes or goes. */
+hk-selection-bar {
+    display: flex; align-items: center; gap: var(--space-1); font-size: var(--type-body); color: var(--text);
+    position: fixed; left: 50%; bottom: var(--space-5); z-index: 700; transform: translateX(-50%);
+    width: max-content; max-width: calc(100vw - 32px); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+    border: 1px solid var(--hairline-strong); border-radius: var(--radius-large); background: var(--surface-high); box-shadow: var(--shadow);
+    transition: opacity var(--motion-quick), translate var(--motion-quick) var(--ease);
+}
+@starting-style { hk-selection-bar { opacity: 0; translate: 0 8px; } }
+/* The count of all (H6, chikari's D6; the owner's third look, 2026-11-24): *Selected 3 / 54*, its
+   words muted at the regular weight and only the figure picked bold in full ink, 8 before Clear (an
+   inline button, the accent), Clear 16 before the actions. */
+hk-selection-bar .hk-selection-count { margin-right: var(--space-1); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+:is(hk-selection-bar .hk-selection-count, .hk-bar-ask) b { color: var(--text); font-weight: var(--weight-strong); }
+hk-selection-bar > [data-pick-none] { margin-right: var(--space-3); }
+/* Asking first, inside the bar: the question at its start, Cancel, then the action again at its end,
+   where it stood (an action that asks stands last), in place of the bar's own content; the bar no
+   narrower (picks.js keeps its width). The question as the count: muted, its figure bold in ink. */
+hk-selection-bar[data-asking] > :not(.hk-bar-question) { display: none; }
+.hk-bar-question { display: flex; flex: 1; align-items: center; gap: var(--space-1); }
+.hk-bar-question > .hk-bar-ask { margin-right: auto; padding-right: var(--space-3); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+/* A menu from the bar opens above it, so its ⌄ (opens-here, known by its shape once drawn) turns up. */
+hk-selection-bar .hk-button[data-menu] > .hk-icon:has(> path[d="m6 9 6 6 6-6"]) { rotate: 180deg; }
+
+/* The art across a screen's top (.hk-backdrop, H5 item 12; Manhwara's series page): the picture's
+   art, 420 high, fading down from 40 %, behind what the screen shows (its screen isolates it). Dimmed
+   and saturated as a card's art (--art-dim, --art-fade, theme.js), blurred 40: a page-wide wash at
+   the card's 28 shows the picture's shapes. */
+.hk-backdrop {
+    position: absolute; inset: 0 0 auto; z-index: -1; height: 420px; pointer-events: none;
+    background: var(--hk-art) center 30% / cover; filter: blur(40px) saturate(140%) brightness(var(--art-dim)); opacity: var(--art-fade);
+    mask-image: linear-gradient(#000 40%, transparent);
+}
+/* The facts (.hk-facts, a <dl>; H5 item 12): a box of names and their values, 6 apart down and 14
+   across, padding 14 16, 12 corners, the low surface, 13 px; the name faint at the start, the value
+   full ink at its end. A value is words, a small number field, or a menu's opener drawn as the kit's
+   ⌄ then its words (a button with no ground, aria-haspopup), in the accent under the pointer: its
+   words set to the box's end edge as every value's, the sign on their open side (H5 item 19a). Its
+   16 and muted grey are the opener rule's above: the ⌄ is the button's one element, so its last
+   child too (:last-child counts no text). */
+.hk-facts {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 14px; margin: 0; padding: 14px var(--space-4);
+    border-radius: var(--radius); background: var(--surface-low); font-size: var(--type-secondary);
+}
+.hk-facts > dt { color: var(--text-faint); }
+.hk-facts > dd { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-2); min-width: 0; margin: 0; color: var(--text); text-align: end; }
+.hk-facts > dd > button:not([class]) { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.hk-facts > dd > button:not([class]):hover { color: var(--accent); }/* A line of figures (.hk-stats, H5 item 13; Manhwara's series page): what is counted of a thing,
+   13 px in the muted grey, wrapping, 6 apart down and 18 across, figures of one width. An item is
+   words, a link (.hk-link, the accent), or the lead figure (.hk-stat-lead): the score, 15 px 600 in
+   --score, its star 16 before it (an icon a step up from its words), a faint 12 px note after it
+   (12K votes). A ranked place is words at 600 in ink (a <strong>), never the accent, which acts. */
+.hk-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0; color: var(--text-muted); font-size: var(--type-secondary); font-variant-numeric: tabular-nums; }
+.hk-stats > strong { color: var(--text); font-weight: var(--weight-strong); }
+.hk-stat-lead { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--score); font-size: 15px; font-weight: var(--weight-strong); }
+.hk-stat-lead > .hk-icon { width: 16px; height: 16px; }
+.hk-stat-lead > small { margin-inline-start: var(--space-1); color: var(--text-faint); font-size: var(--type-small); font-weight: var(--weight-regular); }
+/* Tags (.hk-tags of a.hk-tag, H5 item 13; a series' genres): links to what shares the tag, drawn
+   as pills, a link's second look (INTERFACE.md, Which control for what 9): 24 high, padding 0 10,
+   12 px in the muted grey on the highest surface, 6 apart; under the pointer the accent on its
+   tint, never underlined. A chip chooses; a tag goes. */
+.hk-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.hk-tag {
+    display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: var(--radius-pill);
+    background: var(--surface-high); color: var(--text-muted); font-size: var(--type-small); white-space: nowrap;
+}
+.hk-tag:hover { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
+/* The description (hk-more, H5 item 13): 14 px in the muted grey, 820 at most. A text of six lines
+   or more is cut at three (controls.js measures it, [cut]), More / Less, an inline button, under
+   it; a shorter one is whole and has no button, so More never hides a line or two. */
+hk-more { display: block; max-width: 820px; color: var(--text-muted); font-size: var(--type-body); }
+hk-more > p { margin: 0; }
+hk-more[cut] > p { overflow: hidden; interpolate-size: allow-keywords; }
+hk-more[cut]:not([open]) > p { height: 3lh; }
+hk-more[cut]:not([open]):not([data-hk-unfolding]) > p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+hk-more > .hk-button.inline { margin-top: var(--space-1); }
+hk-more:not([cut]) > .hk-button.inline { display: none; }
+/* It unfolds (H7, C): More pressed, its room grows from three lines to the whole text in --motion,
+   the "…" gone at the press; Less folds it back, the "…" back once folded. controls.js marks it
+   (data-hk-unfolding) from the press until its height has eased, so only a press moves it: a text
+   measured again, or drawn open, shows still. A height eased, as its words are the page's last. */
+hk-more[data-hk-unfolding] > p { transition: height var(--motion) var(--ease); }
+/* === 5. The shell (On the desktop), each project's pick, named in its manifest (H5) ===========
+   The shell, a pattern (H5, item 20): .hk-shell holds the window, a narrow rail and the main
+   column beside it, or the main column alone, its top bar first. The rail and the top bar are
+   parts, with their options; what they look like is theirs. Layout alone here. */
+.hk-shell { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100vh; }
+.hk-shell:has(> .hk-rail) { grid-template-columns: auto minmax(0, 1fr); }
+/* The places in either are links (a middle click a new tab), the place shown aria-current="page".
+   The rail (Vocara's), a part: 80 wide at the window's start and its whole height, the page's ground, a
+   hairline at its end; the places (.hk-rail-places) as blocks 64 × 56, 4 apart, the icon 22 over
+   the word 12 px 600; at its foot (.hk-rail-foot) what stays in sight and what is no place, as
+   blocks too. */
+.hk-rail {
+    position: sticky; top: 0; z-index: 6; align-self: start; box-sizing: border-box; display: flex; flex-direction: column; align-items: center;
+    gap: var(--space-1); width: 80px; height: 100vh; padding: var(--space-3) 0; border-right: 1px solid var(--hairline); background: var(--bg);
+}
+.hk-rail-places, .hk-rail-foot { display: flex; flex-direction: column; gap: var(--space-1); }
+.hk-rail-foot { margin-top: auto; }
+/* .hk-middle (Vocara's): the places centred in the window's height, the foot at the foot, at least
+   24 between them; as the window grows shorter they rise once that 24 is all that is left. The
+   window's least height is the rail's: its 12 at each end, the places, the 24 and the foot. */
+.hk-rail.hk-middle { display: grid; grid-template-rows: minmax(0, 1fr) auto minmax(max-content, 1fr); justify-items: center; gap: 0; }
+.hk-rail.hk-middle > .hk-rail-places { grid-row: 2; }
+.hk-rail.hk-middle > .hk-rail-foot { grid-row: 3; align-self: end; margin-top: var(--space-5); }
+.hk-place {
+    box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); flex: none;
+    width: 64px; height: 56px; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-muted);
+    font: var(--weight-strong) var(--type-small)/1.2 var(--font); white-space: nowrap;
+}
+.hk-place .hk-icon { width: 22px; height: 22px; }
+/* Upright tabs (H5, item 15; Manhwara's Settings), a part: a screen's sections as a column of
+   places, each a link to its section's address (a middle click opens it in a new tab), the one
+   shown aria-current="page". Each 40 high, padding 0 12, 8 corners, its icon 18 then 12 apart its
+   word, 14 px in the muted grey; 2 apart. Tabs across wait for a project that shows them. */
+.hk-tabs.hk-upright { display: flex; flex-direction: column; gap: 2px; }
+.hk-tab {
+    box-sizing: border-box; display: flex; align-items: center; gap: var(--space-3); flex: none; height: 40px; padding: 0 var(--space-3);
+    white-space: nowrap; border-radius: var(--radius-small); color: var(--text-muted); font-size: var(--type-body);
+}
+.hk-tab .hk-icon { flex: none; width: 18px; height: 18px; }
+:is(.hk-place, .hk-tab):hover { background: var(--hover); color: var(--text); text-decoration: none; }
+/* The place shown lit as one block, its icon in the accent: one sign of where one is, in a column
+   of grey, on the rail and in the tabs alike; full ink thickened, never bolder, so nothing moves. */
+:is(.hk-place, .hk-tab):is([aria-current="page"], [aria-expanded="true"]) { background: var(--surface-high); color: var(--text); text-shadow: 0 0 0.6px currentColor; }
+:is(.hk-place, .hk-tab)[aria-current="page"] .hk-icon { color: var(--accent); }
+/* The top bar (Manhwara's, Novara's), a part: 60 high, staying at the window's top, the page's ground at
+   82 % over what scrolls under it, a hairline under; three columns: the start (the name, the places'
+   switch), the field (a search 240 to 480; .hk-wide an address, 320 to 640), the end (the icon
+   buttons, 4 apart). The field keeps 24 from each side's content: centred while there is room, it
+   then moves toward the lighter side, then narrows to its least; below that, what the app names
+   gives way (below), and past that the window does not go (its least width the app's,
+   INTERFACE.md). Beside a rail it holds the search alone. */
+.hk-topbar {
+    position: sticky; top: 0; z-index: 5; box-sizing: border-box; display: grid; align-items: center; column-gap: var(--space-5);
+    grid-template-columns: minmax(max-content, 1fr) minmax(240px, 480px) minmax(max-content, 1fr); height: 60px; padding: 0 20px;
+    border-bottom: 1px solid var(--hairline); background: color-mix(in srgb, var(--bg) 82%, transparent);
+}
+.hk-topbar.hk-wide { grid-template-columns: minmax(max-content, 1fr) minmax(320px, 640px) minmax(max-content, 1fr); }
+.hk-topbar-start, .hk-topbar-end { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hk-topbar-start { grid-column: 1; }
+.hk-topbar-field { grid-column: 2; min-width: 0; }
+.hk-topbar-end { grid-column: 3; justify-content: flex-end; gap: var(--space-1); }
+/* The app's name, leading to the start: ink, 16 px 700, no ground. */
+.hk-app-name { padding: var(--space-1) 6px; border-radius: var(--radius-small); color: var(--text); font-size: 16px; font-weight: var(--weight-title); text-decoration: none; white-space: nowrap; }
+/* The places as one switch of two at most: the row of pills' look, round, each place a link with
+   its icon 16 before its word. */
+.hk-place-switch {
+    display: inline-flex; flex: none; gap: 2px; padding: 3px; box-sizing: border-box; height: var(--control-height);
+    border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: var(--surface-low);
+}
+.hk-place-switch > a {
+    display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 14px 0 11px; border-radius: var(--radius-pill);
+    color: var(--text-muted); text-decoration: none; white-space: nowrap;
+}
+.hk-place-switch > a .hk-icon { width: 16px; height: 16px; }
+.hk-place-switch > a:hover { color: var(--text); }
+.hk-place-switch > a[aria-current="page"] { background: var(--surface-variant); color: var(--text); text-shadow: 0 0 0.6px currentColor; box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); }
+/* Below the least, what gives way, in the order the app names in data-hk-give-way, each way whole
+   (topbar.js writes data-hk-gave). words: the switch's icons alone, 40 × 32, each word its tooltip. */
+.hk-topbar[data-hk-gave~="words"] .hk-place-switch > a { gap: 0; padding: 0 12px; font-size: 0; }
+/* more: the folded icons gone from the end, in the More menu (⋮, last at the end). */
+.hk-topbar-end > [data-hk-folded] { display: none; }
+/* search: the field an icon, first at the end; the start and the end then share the bar, 24 apart.
+   The search button's icon opens the popup; an address's opens the field across the bar. */
+.hk-topbar[data-hk-gave~="search"] { grid-template-columns: minmax(max-content, 1fr) max-content; }
+.hk-topbar[data-hk-gave~="search"] > .hk-topbar-field { display: none; }
+.hk-topbar[data-hk-gave~="search"] > .hk-topbar-end { grid-column: 2; }
+/* Its icon pressed: the field across the bar, over the start and the end, which keep their places
+   under it unseen (so the bar is measured alike), until Esc or focus leaving it. */
+.hk-topbar[data-hk-gave~="search"][data-hk-searching] > .hk-topbar-field { display: block; grid-column: auto; position: absolute; top: 50%; right: 20px; left: 20px; translate: 0 -50%; }
+.hk-topbar[data-hk-gave~="search"][data-hk-searching] > :is(.hk-topbar-start, .hk-topbar-end) { visibility: hidden; }
+/* The shell's search popup (H5, items 2 and 20; the shell, a pattern): in the bar's field the search
+   field drawn as a button (.hk-search.hk-pill.hk-opens) opening a dialog at the top
+   (.hk-dialog.hk-wide.hk-top, .hk-search-popup), the large field its head and under it a list in a
+   layer (.hk-in-layer, what it finds the app's to write), set 6 in as a menu's items are by the
+   list's own inset (--hk-list-inset), its rows in their own scroll. What the field, the dialog and
+   the list look like are theirs. Layout alone here. The bell's panel (hk-popover) is placed by
+   layers.js; what it holds is the app's. */
+.hk-search-popup > .hk-search { flex: none; margin: var(--space-2); }
+.hk-search-popup > .hk-in-layer { --hk-list-inset: 0 6px 6px; }
+
+/* A row's end that gives way (.hk-row-end-swap, H5; a list in a layer's): a column 104 wide on
+   every row, what it says (.hk-row-end-words: the badge first, 36 wide at least, then 10 on its
+   words 12 px faint at the column's end, as when, in a column 48 wide at least, the widest time
+   of two figures (23 h ago, 47); so what every row has stands at the
+   edge, the times' ends level, and the badge, which few rows have, inward, the badges' starts
+   level, a row without one keeping its time where the others' are: the owner's word, 11-23,
+   swapped from the time first), and in its place one small round icon button (.small.round),
+   at the row's end, under the pointer or while a key has focus in the row; so the button is in the
+   row's Tab order and the pointer never the only way. Its tooltip what it does, where the act is
+   not what its name would say (Mark read: the chapters stay unread). Both stand in one place, so
+   nothing moves as they swap. */
+.hk-row-end-swap { display: grid; flex: none; width: 104px; align-items: center; justify-items: end; }
+.hk-row-end-swap > * { grid-area: 1 / 1; transition: opacity var(--motion-quick); }
+.hk-row-end-swap > .hk-row-end-words { display: grid; grid-template-columns: auto minmax(48px, auto); align-items: center; column-gap: 10px; }
+.hk-row-end-swap > .hk-row-end-words > :not(.hk-badge) { grid-column: 2; text-align: right; font-size: var(--type-small); color: var(--text-faint); white-space: nowrap; }
+.hk-row-end-swap .hk-badge { grid-column: 1; min-width: 36px; }
+.hk-row-end-swap > .hk-icon-button { opacity: 0; }
+:is(:hover, :has(:focus-visible)) > .hk-row-end-swap > .hk-row-end-words { opacity: 0; }
+:is(:hover, :has(:focus-visible)) > .hk-row-end-swap > .hk-icon-button { opacity: 1; }
+
+/* === 6. Screens: the patterns the owner has made the kit's (INTERFACE.md, the house kit 4) ======
+   Settings, a pattern (H5, item 16; Manhwara's): .hk-settings holds the side (.hk-settings-side:
+   the screen's .hk-title on a line 40, 14 over its upright tabs), 230 wide, staying as the page
+   scrolls, 24 under the top bar where the shell has one, else 24 from the window's top; 44 beside
+   it one section (.hk-settings-section), 820 at most: its .hk-heading on a line 40, level with the
+   title's, 14 under it its groups of settings, 12 apart. 1180 the whole at most. Layout alone. */
+.hk-settings { display: grid; grid-template-columns: 230px minmax(0, 820px); column-gap: 44px; align-items: start; max-width: 1180px; }
+.hk-settings-side { position: sticky; top: var(--space-5); display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.hk-shell:has(.hk-topbar) .hk-settings-side { top: calc(60px + var(--space-5)); }
+.hk-settings-side > .hk-title { display: flex; align-items: center; min-height: 40px; }
+.hk-settings-section { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.hk-settings-section > .hk-heading { display: flex; align-items: center; min-height: 40px; margin-bottom: 2px; }

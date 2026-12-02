@@ -1,0 +1,8 @@
+# Rust and Tauri build output
+target/
+# The UI suite's packages and reports
+node_modules/
+test-results/
+playwright-report/
+# Claude Code's per-machine settings; the rest of .claude/ is committed
+.claude/settings.local.json

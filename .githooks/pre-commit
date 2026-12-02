@@ -1,0 +1,134 @@
+#!/bin/sh
+# Refuses a commit that adds what rule 4 keeps out of every file, or a file over 1 MB.
+#   - Searched in the added lines only (a line already committed was searched when it was
+#     added): a mail address, a path on a drive or in a home folder, a private network and an
+#     adb serial — each holds on one device, network or account — and a token's value.
+#   - Every staged file over 1 MB: what is committed is reduced to what the work uses, and git
+#     keeps every version of it on every device for good.
+#   - Every staged AGENTS.md over 24,000 bytes: agy silently truncates a rule file past 24,000
+#     bytes on a line boundary.
+#   - STATUS.md, when it is staged: § Now over 80 lines, a § Done entry over 3 lines, or
+#     struck-through text. A session reads § Now whole every time, so its length is the cost;
+#     a finished item is deleted, not struck through, git keeping it. A line over 100
+#     characters counts once for every 100 begun, so an unwrapped paragraph is no way round
+#     the budget; an HTML comment is not counted. A § Done entry is a list item (a nested one
+#     on its own), a heading, or a paragraph.
+# A hit is named by file and line and never printed: a token would land in the transcript.
+# The hook's own file is not searched: its patterns would find themselves.
+# A project's own additions are in .githooks/accepted, one per line, each under a comment
+# saying why:
+#   find <extended regex>   searched as well, ignoring case
+#   text <fixed text>       an added line holding it passes
+#   skip <path>             this file is not searched (a test planting these very texts)
+#   large <path>            this file may be over 1 MB
+# Shared, word for word, by every project: a copy lives at .githooks/pre-commit beside
+# commit-msg, turned on per clone with `git config core.hooksPath .githooks`.
+
+limit=1048576
+agents_limit=24000
+device='[a-z0-9._%+-]@[a-z0-9-]+\.[a-z]|(^|[^a-z])[a-z]:[\]|(^|[^a-z0-9.])/(users|home)/[a-z]|(^|[^0-9.])(10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.|192\.168\.)'
+exact='adb-[0-9A-Z]{8}|Bearer [A-Za-z0-9._-]{20}|gh[pousr]_[A-Za-z0-9]{20}|github_pat_|access_token=[A-Za-z0-9]|eyJ[A-Za-z0-9_-]{20}'
+
+top=$(git rev-parse --show-toplevel) || exit 1
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+list="$top/.githooks/accepted"
+# A process costs tens of milliseconds under Git Bash, so each step is one process over all the
+# files or lines, never one per file or per line, and what a step finds goes to a file, not
+# through a command substitution (another process).
+: > "$tmp/find"; : > "$tmp/text"; : > "$tmp/skip"; : > "$tmp/large"
+[ -f "$list" ] && awk -v d="$tmp" '
+  { sub(/\r$/, "") }
+  match($0, /^(find|text|skip|large) ./) { print substr($0, RLENGTH) > (d "/" substr($0, 1, RLENGTH - 2)) }
+' "$list"
+
+# Every added line, its text in one file and its "file:line" in another, line for line.
+git -c core.quotePath=false diff --cached -U0 --no-color --no-ext-diff --no-prefix --diff-filter=AMR |
+  awk -v where="$tmp/where" -v text="$tmp/content" -v skip="$tmp/skip" '
+    BEGIN { while ((getline s < skip) > 0) skipped[s] = 1; printf "" > where; printf "" > text }
+    { sub(/\r$/, "") }
+    /^diff --git / { head = 1; next }
+    head && /^\+\+\+ / { file = substr($0, 5); next }
+    /^@@ / { head = 0; split($3, a, ","); line = substr(a[1], 2) + 0; next }
+    head { next }
+    /^\+/ { if (!(file in skipped) && file !~ /githooks\/pre-commit$/) { print file ":" line > where; print substr($0, 2) > text }; line++ }
+  '
+
+# The numbers of the lines found and of those a listed text lets through, then their places.
+{ grep -n -i -E -e "$device" -f "$tmp/find" "$tmp/content"
+  grep -n -E -e "$exact" "$tmp/content"; } > "$tmp/found"
+: > "$tmp/ok"
+[ -s "$tmp/text" ] && grep -n -F -f "$tmp/text" "$tmp/content" > "$tmp/ok"
+awk -v ok="$tmp/ok" -v found="$tmp/found" '
+  BEGIN { while ((getline s < ok) > 0) { split(s, a, ":"); passed[a[1]] = 1 }
+          while ((getline s < found) > 0) { split(s, a, ":"); hit[a[1]] = 1 } }
+  FNR in hit && !(FNR in passed) { print "  " $0 }
+' "$tmp/where" > "$tmp/hits"
+
+# Each staged file's size, asked of git once for all of them.
+: > "$tmp/agents"
+git -c core.quotePath=false diff --cached --name-only --diff-filter=AMR > "$tmp/names"
+awk '{ sub(/\r$/, ""); print ":" $0 }' "$tmp/names" |
+  git cat-file --batch-check='%(objectsize)' |
+  awk -v names="$tmp/names" -v large="$tmp/large" -v limit="$limit" -v agents_limit="$agents_limit" -v agents_over="$tmp/agents" '
+    BEGIN { while ((getline s < large) > 0) listed[s] = 1 }
+    { getline f < names; sub(/\r$/, "", f) }
+    /^[0-9]+$/ && $0 + 0 > limit && !(f in listed) { print "  " f " (" $0 " bytes)" }
+    /^[0-9]+$/ && (f == "AGENTS.md" || f ~ /\/AGENTS\.md$/) && $0 + 0 > agents_limit { print "  " f " (" $0 " bytes; at most " agents_limit ")" > agents_over }
+  ' > "$tmp/big"
+
+: > "$tmp/over"
+if grep -qx 'STATUS.md' "$tmp/names"; then
+  # Characters, not bytes: a UTF-8 character has exactly one byte outside 0x80-0xBF, so with
+  # the others taken out awk counts bytes under C, whatever the device's own locale.
+  git show :STATUS.md | tr -d '\r' | LC_ALL=C tr -d '\200-\277' | LC_ALL=C awk '
+    function weight(s) { n = int((length(s) + 99) / 100); return n < 1 ? 1 : n }
+    function close_entry() {
+      if (open && w > 3) print "  STATUS.md:" at ": a § Done entry of " w " lines; at most 3"
+      open = 0; w = 0
+    }
+    comment || /<!--/ { comment = ($0 !~ /-->/); next }
+    /~~/ { print "  STATUS.md:" NR ": struck-through text; delete what is finished" }
+    /^## / {
+      close_entry()
+      if (sec == "now" && now > 80) print "  STATUS.md: § Now is " now " lines; at most 80"
+      sec = ($0 ~ /^## Now/) ? "now" : ($0 ~ /^## Done/) ? "done" : "other"
+      next
+    }
+    sec == "now" { now += weight($0) }
+    sec == "done" {
+      if ($0 ~ /^[[:space:]]*$/) { close_entry(); next }
+      if (!open || $0 ~ /^[[:space:]]*[-*] / || $0 ~ /^#/) { close_entry(); open = 1; at = NR }
+      w += weight($0)
+    }
+    END {
+      close_entry()
+      if (sec == "now" && now > 80) print "  STATUS.md: § Now is " now " lines; at most 80"
+    }
+  ' > "$tmp/over"
+fi
+
+[ -s "$tmp/hits" ] || [ -s "$tmp/big" ] || [ -s "$tmp/over" ] || [ -s "$tmp/agents" ] || exit 0
+if [ -s "$tmp/hits" ]; then
+  echo "pre-commit: an added line holds what is bound to one device, network or account, or a" >&2
+  echo "pre-commit: token's value (rule 4); not printed here:" >&2
+  cat "$tmp/hits" >&2
+  echo "pre-commit: reword it; where it belongs, add 'text <the part>' to .githooks/accepted under" >&2
+  echo "pre-commit: a comment saying why." >&2
+fi
+if [ -s "$tmp/big" ]; then
+  echo "pre-commit: over 1 MB — reduce it to what the work uses, or add 'large <path>' to" >&2
+  echo "pre-commit: .githooks/accepted under a comment saying why:" >&2
+  cat "$tmp/big" >&2
+fi
+if [ -s "$tmp/agents" ]; then
+  echo "pre-commit: AGENTS.md is over 24,000 bytes (agy silently truncates rules past 24,000 bytes):" >&2
+  cat "$tmp/agents" >&2
+fi
+if [ -s "$tmp/over" ]; then
+  echo "pre-commit: STATUS.md is over its budget. Git is the archive: delete what has done its" >&2
+  echo "pre-commit: work or move it to its home (the comment in house-style's templates/STATUS.md):" >&2
+  cat "$tmp/over" >&2
+fi
+echo "pre-commit: never bypass the hook." >&2
+exit 1

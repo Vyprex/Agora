@@ -1,0 +1,6 @@
+# The commit hooks run under sh, so they keep LF endings
+.githooks/* text eol=lf
+*.sh text eol=lf
+
+# The start-of-session check runs under bash, so it keeps LF endings
+.claude/hooks/* text eol=lf
