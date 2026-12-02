@@ -2,20 +2,25 @@
 
 ## Now
 
-**Round:** Part 1 — The concept (in flight; Screen 1 refinements + Toggle & Drop variants built and verified, ready for owner's browser review).
-**Build:** none yet (part 2); no Playwright suite yet (static closing-layout check clean and headless Chrome CDP verified all 33 assertions with 0 console/page errors).
-**Done this session:** Removed unchosen shell variants (`Top bar + Ctrl K`, `Slim bar`), leaving the calm 60 px house `Top bar` 100% motionless across all routes. Built all 6 Screen 1 refinements in `ui/workspace.js`, `ui/shell.js`, `ui/screens/sessions.js`, `ui/session-view.js`, `ui/app.js`, `ui/popout.js`, `ui/proto/bar.js`, `ui/proto/data.js`, and `ui/agora.css`: (1) three side-by-side sidebar toggle variants in the prototype bar (`After nav`, `Edge tab`, `Pane corner`), all keeping `Agora`, nav, and right icons motionless across routes; (2) empty workspace canvas shows **New session**; (3) closing or popping out a pane clears its slot to an empty area without resizing/moving sibling panes (merging adjacent empty slots and returning to empty canvas only when the last session closes); (4) strict 2×2 (`/4`) tiling depth enforced everywhere (full, halves, corners only — corners never split deeper); (5) two side-by-side drop preview variants (`2×2 grid` clean hairline blueprint with unbroken accent footprint, and Windows 11-style top-center `Snap bar` with 5 interactive miniature templates), removing the colliding 3×3 dashed grid and noisy pane guides; (6) moved `Pop out` to `⋮` only, placed `Find` in the freed pane header slot, and built the floating `Ctrl+F` find bar with live `<mark>` highlights, match counter, prev/next, and `Esc` close (including in pop-out windows).
-**In flight:** Screen 1 awaits owner's review in the desktop browser to pick the preferred `Toggle` and `Drop` variants and sign off Screen 1.
-**Left on disk:** none (all code committed and pushed).
-**Exact next step:** After owner's reply (following `/clear` + `go`), remove the unchosen `Toggle` and `Drop` variants, apply any final Screen 1 tweaks, mark Screen 1 done in `STATUS.md § Done`, and move to Screen 2 (Start & Switch dialogs).
+**Round:** Part 1 — The concept (in flight; Screen 1 Toggle & Drop variants picked, 6 follow-up polish items + 3 quick questions ready for next turn).
+**Build:** none yet (part 2); no Playwright suite yet (static closing-layout check clean and headless Chrome CDP verified `2ef4c9b` — 33/33 assertions, 0 errors).
+**Done this session:** Built and browser-verified all 6 Screen 1 refinements + Toggle/Drop prototype variants (`2ef4c9b`). Collected owner's review: chose **`After nav`** for the sidebar toggle (drop `Edge tab` and `Pane corner`) and **`2×2 grid`** for drop preview (drop `Snap bar`), and gave specific follow-up items & questions for the final Screen 1 pass.
+**In flight:** Next Screen 1 polish pass (after `/clear` + owner's reply on the 3 questions below):
+1. Remove unchosen `Edge tab`, `Pane corner`, and `Snap bar` prototype variants (keep `After nav` toggle & `2×2 grid` drop preview).
+2. Remove the `Filter sessions…` search box from the Sessions drawer (not needed).
+3. Fix in-session Find highlighting so it never shifts font size, wrapping, or flex gaps (use CSS Custom Highlight API `CSS.highlights` + `::highlight(...)` — zero DOM mutations — with a zero-padding fallback if needed).
+4. Move **Maximize pane** right next to **Hide pane (`×`)** at the far right of `.ag-pane-actions` (`[Account chip] [Find] [⋮] [Maximize] [×]`).
+5. Add a **user-message jump rail** along the right edge of each session stream (one small dot per user prompt when 2+ user messages exist, tooltip preview on hover, active dot lit while scrolling, click smoothly scrolls to that prompt).
+6. Settle 3 owner questions before coding: (a) `Split right` / `Split down` in `⋮` — remove them (recommended) or split into an empty area instead of grabbing a random session; (b) drawer grouping — add `Status (default)` / `Project` toggle (keeping Date grouping for Screen 4 archive); (c) pane focus — drop explicit pane focus (recommended: click opens into empty slot / splits, drag onto pane replaces/swaps, `Ctrl+F` follows last-clicked pane) vs keep explicit focus.
+**Left on disk:** none (all code committed in `2ef4c9b`).
+**Exact next step:** After `/clear` and owner's `go` + answers to the 3 questions, build items 1–6 in `ui/shell.js`, `ui/screens/sessions.js`, `ui/session-view.js`, `ui/workspace.js`, `ui/proto/bar.js`, `ui/proto/data.js`, and `ui/agora.css`, verify in headless Chrome, update `PROJECT_MANIFEST.md`, commit, and get final Screen 1 sign-off before Screen 2.
 **Not yet confirmed by the owner:**
-1. Preferred `Toggle` variant (`After nav` vs `Edge tab` vs `Pane corner`).
-2. Preferred `Drop` preview variant (`2×2 grid` vs `Snap bar`).
-3. Final Screen 1 sign-off on all 6 refinements in the browser.
-**Waiting on the owner:** Browser review of Screen 1 refinements + choice of `Toggle` and `Drop` variants, then `/clear` + `go` (context passed 150k).
+1. Answers on `Split right/down` in `⋮`, drawer `Status / Project` grouping, and dropping explicit pane focus.
+2. Final Screen 1 sign-off once this polish pass is built.
+**Waiting on the owner:** `/clear` + `go` with answers on those 3 questions.
 **Part 1 in `agy`:** Playwright reach check (Chrome & WebView2 debugging port) is provisional until a Claude session in `house-style` reruns it; Playwright is not installed locally yet.
-**Turned-down alternatives (agreed):** Narrow 80 px left rail, `Top bar + Ctrl K` and `Slim bar` shell variants, hover-to-peek drawer overlay, individual sessions in the tray, splitting deeper than `/4` (halves & corners max), colliding 3×3 drop grid over 2×2 preview, closing a pane resizing sibling panes, Bell in navigation, tabs inside panes, floating overlapping windows, 3-row session header.
-**Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar` chosen, `/4` tiling cap, Find in header & accounts-only tray settled):
+**Turned-down alternatives (agreed):** Narrow 80 px left rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab` & `Pane corner` toggle variants, `Snap bar` drop variant, drawer search box, hover-to-peek drawer overlay, individual sessions in the tray, splitting deeper than `/4`, colliding 3×3 drop grid, closing a pane resizing sibling panes, Bell in navigation, tabs inside panes, floating overlapping windows, 3-row session header.
+**Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav` toggle, `2×2 grid` drop, `/4` tiling cap, Find in header & accounts-only tray settled):
 
 2. **Near-limit mark**: whether & when marked (Claude `allowed_warning`; `agy` fraction). (part 5)
 3. **Profile own vs linked entries** (junctions, hard links vs symlinks/dev mode; `installation_id`,
