@@ -1,27 +1,65 @@
-// Screen 1: Sessions workspace — collapsible compact sessions drawer + snapped tiling canvas
-// (drag sessions to Left/Right/Top/Bottom edges to split or Center to swap, resize dividers,
-// maximize/restore panes, and pop sessions out into standalone windows).
+// Screen 1: Sessions workspace — smooth-sliding collapsible sessions drawer + spatial snapped
+// tiling canvas (free placement into halves/corners even for the first or sole session, visible
+// split drop zones while dragging, empty slots, clamped dividers, optional focus, and pop-outs).
 
 import { iconSvg } from '../house-kit/icons.js';
 import { say } from '../house-kit/layers.js';
-import { collectNeedsAttention, esc, fmtRemaining, stateTone } from '../format.js';
+import { esc, fmtRemaining, stateTone } from '../format.js';
 import { renderSessionView } from '../session-view.js';
 import {
     MAX_PANES,
+    canvasZoneForPoint,
     clampRatio,
+    countOccupiedPanes,
     countPanes,
     dropSessionOnPane,
     findPaneById,
     findPaneBySession,
-    focusOrOpenSession,
-    listPanes,
+    listOccupiedPanes,
+    placeSessionInCanvasZone,
+    pruneIfAllEmpty,
     removePane,
     setSplitRatio,
     snapZoneForPoint,
     tiledSessionIds,
 } from '../workspace.js';
 
-let activeDrag = null; // { sessionId, fromPaneId }
+let activeDrag = null; // { sessionId, fromPaneId, canvasMode }
+
+const CANVAS_ZONE_LABELS = {
+    'top-left': 'Top-left',
+    'top': 'Top half',
+    'top-right': 'Top-right',
+    'left': 'Left half',
+    'full': 'Full screen',
+    'right': 'Right half',
+    'bottom-left': 'Bottom-left',
+    'bottom': 'Bottom half',
+    'bottom-right': 'Bottom-right',
+};
+
+const CANVAS_ZONES_ORDER = [
+    'top-left', 'top', 'top-right',
+    'left', 'full', 'right',
+    'bottom-left', 'bottom', 'bottom-right',
+];
+
+function startSessionDrag(state, sessionId, fromPaneId) {
+    const occupied = listOccupiedPanes(state.ui.layout);
+    const draggingSole = occupied.length === 1 && occupied[0].sessionId === sessionId;
+    const canvasMode = !state.ui.layout || draggingSole;
+    activeDrag = { sessionId, fromPaneId, canvasMode };
+    document.body.classList.add('ag-dragging-session');
+    document.body.classList.toggle('ag-dragging-canvas-mode', canvasMode);
+}
+
+function endSessionDrag(root = document) {
+    activeDrag = null;
+    document.body.classList.remove('ag-dragging-session', 'ag-dragging-canvas-mode');
+    clearDropHighlights(root);
+}
+
+window.addEventListener('dragend', () => endSessionDrag(document));
 
 export function renderSessionsScreen(container, store, actions) {
     const state = store.get();
@@ -48,25 +86,31 @@ export function renderSessionsScreen(container, store, actions) {
     }
 
     const drawerOpen = state.ui.drawerOpen;
-    const needsCount = collectNeedsAttention(state).length;
     const tiledIds = tiledSessionIds(state.ui.layout);
     const poppedIds = new Set(state.ui.poppedOutIds);
-    const paneCount = countPanes(state.ui.layout);
+    const occupiedCount = countOccupiedPanes(state.ui.layout);
+    const slotCount = countPanes(state.ui.layout);
 
     container.innerHTML = `
-        <div class="ag-sessions-workspace ${drawerOpen ? 'drawer-open' : 'drawer-closed'}" data-panes="${paneCount > 1 ? 'multi' : 'single'}">
-            ${drawerOpen ? renderDrawer(state, tiledIds, poppedIds) : ''}
+        <div class="ag-sessions-workspace ${drawerOpen ? 'drawer-open' : 'drawer-closed'}" data-panes="${occupiedCount > 1 ? 'multi' : 'single'}">
+            <div class="ag-drawer-wrap">
+                ${renderDrawer(state, tiledIds, poppedIds)}
+            </div>
 
             <section class="ag-canvas-wrap" aria-label="Session workspace">
-                ${!drawerOpen ? `
-                    <button type="button" class="ag-drawer-fab" id="btn-open-drawer" title="Show sessions list (Ctrl+B)">
-                        ${iconSvg('layers')}
-                        <span class="hk-figures">${state.sessions.length}</span>
-                        ${needsCount ? `<span class="ag-fab-warn hk-figures">${needsCount}</span>` : ''}
-                    </button>
-                ` : ''}
-
                 <div class="ag-canvas" id="ag-canvas"></div>
+                <div class="ag-canvas-drop-layer" id="ag-canvas-drop-layer" aria-hidden="true">
+                    <div class="ag-canvas-footprint" id="ag-canvas-footprint">
+                        <span class="ag-snap-label" id="ag-canvas-footprint-label"></span>
+                    </div>
+                    <div class="ag-canvas-zones-grid">
+                        ${CANVAS_ZONES_ORDER.map(z => `
+                            <div class="ag-canvas-zone-cell" data-canvas-zone="${z}">
+                                <span>${CANVAS_ZONE_LABELS[z]}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
             </section>
         </div>
 
@@ -78,9 +122,10 @@ export function renderSessionsScreen(container, store, actions) {
     `;
 
     wireDrawerEvents(container, store, actions);
+    wireCanvasDropLayer(container, store, actions);
 
     const canvasEl = container.querySelector('#ag-canvas');
-    renderWorkspaceCanvas(canvasEl, store, actions, paneCount);
+    renderWorkspaceCanvas(canvasEl, store, actions, slotCount);
 }
 
 function filteredSessions(state) {
@@ -135,9 +180,6 @@ function renderDrawer(state, tiledIds, poppedIds) {
                     <button type="button" class="hk-icon-button small" id="btn-new-session" title="New session" aria-label="New session">
                         ${iconSvg('add')}
                     </button>
-                    <button type="button" class="hk-icon-button small" id="btn-close-drawer" title="Collapse sessions list (Ctrl+B)" aria-label="Collapse sessions list">
-                        ${iconSvg('previous')}
-                    </button>
                 </div>
             </div>
 
@@ -180,7 +222,7 @@ function renderDrawer(state, tiledIds, poppedIds) {
                 ` : ''}
             </div>
 
-            <div class="ag-drawer-hint">Drag a session onto an edge to split</div>
+            <div class="ag-drawer-hint">Drag onto any area, half, or corner</div>
         </aside>
     `;
 }
@@ -191,7 +233,7 @@ function renderDrawerRow(session, state, accountsById, activeCountdowns, tiledId
     const tone = stateTone(session);
     const isTiled = tiledIds.has(session.id);
     const isPopped = poppedIds.has(session.id);
-    const activePane = findPaneById(state.ui.layout, state.ui.activePaneId);
+    const activePane = state.ui.activePaneId ? findPaneById(state.ui.layout, state.ui.activePaneId) : null;
     const isFocused = activePane?.sessionId === session.id;
     const tag = shortAttentionTag(session, activeCountdowns, now);
 
@@ -203,7 +245,7 @@ function renderDrawerRow(session, state, accountsById, activeCountdowns, tiledId
             data-open-session="${esc(session.id)}"
             role="button"
             tabindex="0"
-            title="${esc(session.title)} — click to open or drag to split"
+            title="${esc(session.title)} — click to open/focus or drag onto the canvas"
         >
             <div class="ag-drawer-row-top">
                 <span class="ag-state-dot tone-${tone}" aria-hidden="true"></span>
@@ -222,12 +264,13 @@ function renderDrawerRow(session, state, accountsById, activeCountdowns, tiledId
 }
 
 function wireDrawerEvents(container, store, actions) {
-    container.querySelector('#btn-open-drawer')?.addEventListener('click', () => {
-        store.update(s => { s.ui.drawerOpen = true; });
+    // Clicking blank space in the drawer unfocuses any active session.
+    const drawer = container.querySelector('.ag-drawer');
+    drawer?.addEventListener('click', e => {
+        if (e.target.closest('[data-open-session], button, input')) return;
+        actions.unfocusPane();
     });
-    container.querySelector('#btn-close-drawer')?.addEventListener('click', () => {
-        store.update(s => { s.ui.drawerOpen = false; });
-    });
+
     container.querySelector('#btn-new-session')?.addEventListener('click', () => actions.openNewSessionStub());
 
     container.querySelector('#btn-toggle-ended')?.addEventListener('click', () => {
@@ -259,29 +302,82 @@ function wireDrawerEvents(container, store, actions) {
     }
 
     for (const row of container.querySelectorAll('[data-open-session]')) {
-        const open = () => actions.openSession(row.dataset.openSession);
-        row.addEventListener('click', open);
+        const handleClick = () => actions.clickSession(row.dataset.openSession);
+        row.addEventListener('click', handleClick);
         row.addEventListener('keydown', e => {
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); }
         });
         row.addEventListener('dragstart', e => {
             const sid = row.dataset.dragSession;
-            activeDrag = { sessionId: sid, fromPaneId: null };
+            startSessionDrag(store.get(), sid, null);
             e.dataTransfer.effectAllowed = 'move';
             e.dataTransfer.setData('text/plain', sid);
             row.classList.add('is-dragging');
         });
         row.addEventListener('dragend', () => {
-            activeDrag = null;
             row.classList.remove('is-dragging');
-            clearDropHighlights(container);
+            endSessionDrag(container);
         });
     }
 }
 
+// --- Whole-canvas 9-zone drop layer (empty canvas OR dragging the sole open session) -------------
+
+function wireCanvasDropLayer(container, store, actions) {
+    const layer = container.querySelector('#ag-canvas-drop-layer');
+    const footprint = container.querySelector('#ag-canvas-footprint');
+    const labelEl = container.querySelector('#ag-canvas-footprint-label');
+    if (!layer || !footprint) return;
+
+    const setActiveZone = zone => {
+        if (!zone) {
+            delete footprint.dataset.zone;
+            for (const c of layer.querySelectorAll('.ag-canvas-zone-cell.is-over')) c.classList.remove('is-over');
+            return;
+        }
+        footprint.dataset.zone = zone;
+        if (labelEl) labelEl.textContent = CANVAS_ZONE_LABELS[zone] ?? 'Full screen';
+        for (const c of layer.querySelectorAll('.ag-canvas-zone-cell')) {
+            c.classList.toggle('is-over', c.dataset.canvasZone === zone);
+        }
+    };
+
+    layer.addEventListener('dragover', e => {
+        if (!activeDrag?.canvasMode) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const zone = canvasZoneForPoint(layer.getBoundingClientRect(), e.clientX, e.clientY);
+        setActiveZone(zone);
+    });
+
+    layer.addEventListener('dragleave', e => {
+        if (e.relatedTarget && layer.contains(e.relatedTarget)) return;
+        setActiveZone(null);
+    });
+
+    layer.addEventListener('drop', e => {
+        if (!activeDrag?.canvasMode) return;
+        e.preventDefault();
+        const zone = footprint.dataset.zone || canvasZoneForPoint(layer.getBoundingClientRect(), e.clientX, e.clientY);
+        const sid = activeDrag.sessionId || e.dataTransfer.getData('text/plain');
+        endSessionDrag(container);
+        if (!sid) return;
+
+        if (store.get().ui.poppedOutIds.includes(sid)) {
+            actions.dockBackSession(sid);
+        }
+        store.update(s => {
+            s.ui.maximizedPaneId = null;
+            const res = placeSessionInCanvasZone(sid, zone);
+            s.ui.layout = res.layout;
+            s.ui.activePaneId = res.activePaneId;
+        });
+    });
+}
+
 // --- Tiling canvas rendering & snapped drag/drop + divider resize --------------------------------
 
-function renderWorkspaceCanvas(canvasEl, store, actions, paneCount) {
+function renderWorkspaceCanvas(canvasEl, store, actions, slotCount) {
     const state = store.get();
     const layout = state.ui.layout;
     const maxPane = state.ui.maximizedPaneId ? findPaneById(layout, state.ui.maximizedPaneId) : null;
@@ -292,32 +388,16 @@ function renderWorkspaceCanvas(canvasEl, store, actions, paneCount) {
             <div class="ag-empty-canvas" id="ag-empty-drop">
                 <div class="ag-empty-canvas-inner">
                     <p class="ag-empty-canvas-title">${poppedCount ? 'Sessions are open in their own windows' : 'No session open in workspace'}</p>
-                    <p class="hk-note">Click a session in the list or drag one here to open it. Running sessions keep going in the background.</p>
+                    <p class="hk-note">Click a session in the list to open it full screen, or drag one into any half or corner. Running sessions keep going in the background.</p>
                     <div class="ag-empty-canvas-actions">
-                        ${!state.ui.drawerOpen ? '<button type="button" class="hk-button" id="btn-empty-show-list">Show sessions list</button>' : ''}
                         <button type="button" class="hk-button primary" id="btn-empty-open-first">Open first active session</button>
                     </div>
                 </div>
             </div>
         `;
-        canvasEl.querySelector('#btn-empty-show-list')?.addEventListener('click', () => {
-            store.update(s => { s.ui.drawerOpen = true; });
-        });
         canvasEl.querySelector('#btn-empty-open-first')?.addEventListener('click', () => {
             const first = state.sessions.find(s => s.state !== 'ended' && !state.ui.poppedOutIds.includes(s.id)) ?? state.sessions[0];
             if (first) actions.openSession(first.id);
-        });
-        const dropZone = canvasEl.querySelector('#ag-empty-drop');
-        dropZone?.addEventListener('dragover', e => {
-            e.preventDefault();
-            dropZone.classList.add('is-over');
-        });
-        dropZone?.addEventListener('dragleave', () => dropZone.classList.remove('is-over'));
-        dropZone?.addEventListener('drop', e => {
-            e.preventDefault();
-            dropZone.classList.remove('is-over');
-            const sid = activeDrag?.sessionId || e.dataTransfer.getData('text/plain');
-            if (sid) actions.openSession(sid);
         });
         return;
     }
@@ -325,7 +405,7 @@ function renderWorkspaceCanvas(canvasEl, store, actions, paneCount) {
     canvasEl.innerHTML = '';
     const rootNode = maxPane ? maxPane : layout;
     const dom = buildNodeElement(rootNode, store, actions, {
-        paneCount,
+        slotCount,
         isMaximized: Boolean(maxPane),
     });
     canvasEl.appendChild(dom);
@@ -333,7 +413,9 @@ function renderWorkspaceCanvas(canvasEl, store, actions, paneCount) {
 
 function buildNodeElement(node, store, actions, ctx) {
     if (node.type === 'pane') {
-        return buildPaneElement(node, store, actions, ctx);
+        return node.sessionId == null
+            ? buildEmptySlotElement(node, store, actions, ctx)
+            : buildPaneElement(node, store, actions, ctx);
     }
 
     const splitEl = document.createElement('div');
@@ -350,7 +432,7 @@ function buildNodeElement(node, store, actions, ctx) {
     const bEl = buildNodeElement(node.b, store, actions, ctx);
 
     splitEl.append(aEl, divider, bEl);
-    wireSplitter(divider, splitEl, node, store);
+    wireSplitter(divider, splitEl, node, store, actions);
     return splitEl;
 }
 
@@ -366,13 +448,14 @@ function applySplitGrid(splitEl, dir, ratio) {
     }
 }
 
-function wireSplitter(divider, splitEl, node, store) {
+function wireSplitter(divider, splitEl, node, store, actions) {
     divider.addEventListener('dblclick', () => {
         store.update(s => { s.ui.layout = setSplitRatio(s.ui.layout, node.id, 0.5); });
     });
 
     divider.addEventListener('pointerdown', e => {
         e.preventDefault();
+        actions.unfocusPane();
         divider.setPointerCapture(e.pointerId);
         divider.classList.add('is-dragging');
         const rect = splitEl.getBoundingClientRect();
@@ -399,11 +482,63 @@ function wireSplitter(divider, splitEl, node, store) {
     });
 }
 
+function paneDropGuidesMarkup(isEmptySlot, canSplit) {
+    if (isEmptySlot && !canSplit) {
+        return `<div class="ag-pane-guides is-slot"><span class="ag-guide-center">Drop here</span></div>`;
+    }
+    return `
+        <div class="ag-pane-guides ${isEmptySlot ? 'is-slot' : ''} ${canSplit ? '' : 'no-split'}" aria-hidden="true">
+            ${canSplit ? `
+                <span class="ag-guide-edge edge-left">Left</span>
+                <span class="ag-guide-edge edge-right">Right</span>
+                <span class="ag-guide-edge edge-top">Top</span>
+                <span class="ag-guide-edge edge-bottom">Bottom</span>
+            ` : ''}
+            <span class="ag-guide-center">${isEmptySlot ? 'Fill slot' : 'Replace / Swap'}</span>
+        </div>
+    `;
+}
+
+function buildEmptySlotElement(pane, store, actions, ctx) {
+    const canSplit = ctx.slotCount < MAX_PANES;
+    const wrap = document.createElement('div');
+    wrap.className = 'ag-pane ag-empty-slot';
+    wrap.dataset.paneId = pane.id;
+
+    wrap.innerHTML = `
+        <div class="ag-empty-slot-box">
+            <button type="button" class="hk-icon-button small ag-empty-slot-close" title="Collapse empty space" aria-label="Collapse empty space">
+                ${iconSvg('close')}
+            </button>
+            <p class="ag-empty-slot-label">Empty area</p>
+            <p class="hk-note">Drop a session here or click one in the list</p>
+        </div>
+        ${paneDropGuidesMarkup(true, canSplit)}
+        <div class="ag-snap-overlay"><span class="ag-snap-label"></span></div>
+    `;
+
+    // Clicking empty slot unfocuses any active session.
+    wrap.addEventListener('click', e => {
+        if (e.target.closest('button')) return;
+        actions.unfocusPane();
+    });
+
+    wrap.querySelector('.ag-empty-slot-close')?.addEventListener('click', () => {
+        store.update(s => {
+            s.ui.layout = pruneIfAllEmpty(removePane(s.ui.layout, pane.id));
+            if (s.ui.activePaneId === pane.id) s.ui.activePaneId = null;
+        });
+    });
+
+    wirePaneDropTarget(wrap, pane, store, actions, ctx, true);
+    return wrap;
+}
+
 function buildPaneElement(pane, store, actions, ctx) {
     const state = store.get();
     const session = state.sessions.find(s => s.id === pane.sessionId) ?? state.sessions[0];
     const isActive = state.ui.activePaneId === pane.id;
-    const canSplit = ctx.paneCount < MAX_PANES;
+    const canSplit = ctx.slotCount < MAX_PANES;
 
     const wrap = document.createElement('div');
     wrap.className = `ag-pane ${isActive ? 'is-active' : ''}`;
@@ -412,18 +547,22 @@ function buildPaneElement(pane, store, actions, ctx) {
     const host = document.createElement('div');
     host.className = 'ag-pane-inner';
 
+    const guidesWrap = document.createElement('div');
+    guidesWrap.innerHTML = paneDropGuidesMarkup(false, canSplit);
+    const guides = guidesWrap.firstElementChild;
+
     const overlay = document.createElement('div');
     overlay.className = 'ag-snap-overlay';
     overlay.innerHTML = `<span class="ag-snap-label"></span>`;
 
-    wrap.append(host, overlay);
+    wrap.append(host, guides, overlay);
 
     if (session) {
         renderSessionView(host, session, store, actions, {
             paneId: pane.id,
             isActive,
             canSplit,
-            paneCount: ctx.paneCount,
+            paneCount: ctx.slotCount,
             isMaximized: ctx.isMaximized,
             isPopout: false,
             onFocus: () => {
@@ -433,10 +572,9 @@ function buildPaneElement(pane, store, actions, ctx) {
             },
             onClosePane: () => {
                 store.update(s => {
-                    s.ui.layout = removePane(s.ui.layout, pane.id);
+                    s.ui.layout = pruneIfAllEmpty(removePane(s.ui.layout, pane.id));
                     if (s.ui.maximizedPaneId === pane.id) s.ui.maximizedPaneId = null;
-                    const remaining = listPanes(s.ui.layout);
-                    s.ui.activePaneId = remaining[0]?.id ?? null;
+                    s.ui.activePaneId = null;
                 });
                 say('Pane hidden — session keeps running in the Sessions list');
             },
@@ -464,45 +602,56 @@ function buildPaneElement(pane, store, actions, ctx) {
         });
     }
 
-    // Wire drag source on the pane's header grip/title bar.
     const dragZone = host.querySelector('[data-drag-pane]');
     dragZone?.addEventListener('dragstart', e => {
         const sid = dragZone.dataset.dragSession;
-        activeDrag = { sessionId: sid, fromPaneId: pane.id };
+        startSessionDrag(store.get(), sid, pane.id);
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', sid);
         wrap.classList.add('is-dragging');
     });
     dragZone?.addEventListener('dragend', () => {
-        activeDrag = null;
         wrap.classList.remove('is-dragging');
-        clearDropHighlights(document);
+        endSessionDrag(document);
     });
 
-    // Wire snapped drop target zones on the pane.
+    wirePaneDropTarget(wrap, pane, store, actions, ctx, false);
+    return wrap;
+}
+
+function wirePaneDropTarget(wrap, pane, store, actions, ctx, isEmptySlot) {
+    const overlay = wrap.querySelector('.ag-snap-overlay');
     const zoneLabels = {
         left: 'Snap left',
         right: 'Snap right',
         top: 'Snap top',
         bottom: 'Snap bottom',
-        center: 'Replace pane',
+        center: isEmptySlot ? 'Fill empty area' : 'Replace pane',
     };
 
     wrap.addEventListener('dragover', e => {
+        if (activeDrag?.canvasMode) return;
         if (!activeDrag && !e.dataTransfer.types.includes('text/plain')) return;
-        if (activeDrag?.fromPaneId === pane.id) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
 
         const st = store.get();
+        const isSelf = activeDrag?.fromPaneId === pane.id;
         const isAlreadyTiled = activeDrag ? Boolean(findPaneBySession(st.ui.layout, activeDrag.sessionId)) : false;
-        const allowSplit = !ctx.isMaximized && (isAlreadyTiled || countPanes(st.ui.layout) < MAX_PANES);
+        const allowSplit = !ctx.isMaximized && (isAlreadyTiled && !isSelf ? true : countPanes(st.ui.layout) < MAX_PANES);
         const zone = snapZoneForPoint(wrap.getBoundingClientRect(), e.clientX, e.clientY, allowSplit);
+
+        if (isSelf && zone === 'center') {
+            delete overlay.dataset.zone;
+            return;
+        }
 
         overlay.dataset.zone = zone;
         const labelEl = overlay.querySelector('.ag-snap-label');
         if (labelEl) {
-            labelEl.textContent = zone === 'center' && isAlreadyTiled ? 'Swap panes' : zoneLabels[zone];
+            if (zone === 'center' && isAlreadyTiled && !isEmptySlot) labelEl.textContent = 'Swap panes';
+            else if (zone === 'center' && isAlreadyTiled && isEmptySlot) labelEl.textContent = 'Move here';
+            else labelEl.textContent = zoneLabels[zone];
         }
     });
 
@@ -512,14 +661,14 @@ function buildPaneElement(pane, store, actions, ctx) {
     });
 
     wrap.addEventListener('drop', e => {
+        if (activeDrag?.canvasMode) return;
         e.preventDefault();
         const zone = overlay.dataset.zone || 'center';
-        delete overlay.dataset.zone;
         const sid = activeDrag?.sessionId || e.dataTransfer.getData('text/plain');
-        activeDrag = null;
-        if (!sid) return;
+        const wasSelfCenter = activeDrag?.fromPaneId === pane.id && zone === 'center';
+        endSessionDrag(document);
+        if (!sid || wasSelfCenter) return;
 
-        // If dropped session was popped out, bring it back cleanly.
         if (store.get().ui.poppedOutIds.includes(sid)) {
             actions.dockBackSession(sid);
         }
@@ -533,15 +682,16 @@ function buildPaneElement(pane, store, actions, ctx) {
             capped = res.capped;
         });
         if (capped) {
-            say(`Up to ${MAX_PANES} panes fit at once — replaced this pane instead`);
+            say(`Up to ${MAX_PANES} areas fit at once — replaced this area instead`);
         }
     });
-
-    return wrap;
 }
 
 function clearDropHighlights(root) {
-    for (const ov of root.querySelectorAll('.ag-snap-overlay[data-zone]')) {
+    for (const ov of root.querySelectorAll('.ag-snap-overlay[data-zone], .ag-canvas-footprint[data-zone]')) {
         delete ov.dataset.zone;
+    }
+    for (const cell of root.querySelectorAll('.ag-canvas-zone-cell.is-over')) {
+        cell.classList.remove('is-over');
     }
 }

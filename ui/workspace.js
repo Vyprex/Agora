@@ -1,6 +1,6 @@
 // Snapped tiling split tree for the Sessions workspace.
-// Panes snap into structured halves and nested splits (left/right, top/bottom) up to MAX_PANES,
-// with clamped divider ratios so no tile collapses into an unreadable strip.
+// Leaves may be occupied ({ sessionId: string }) or empty slots ({ sessionId: null }), so even the
+// first session can be placed into a half or corner while unused areas stay ready as drop slots.
 
 export const MAX_PANES = 4;
 export const MIN_RATIO = 0.25;
@@ -8,6 +8,8 @@ export const MAX_RATIO = 0.75;
 
 let nextIdSeq = 10;
 const makeId = prefix => `${prefix}-${nextIdSeq++}`;
+const makePane = (sessionId = null) => ({ type: 'pane', id: makeId('pane'), sessionId });
+const makeSplit = (dir, a, b, ratio = 0.5) => ({ type: 'split', id: makeId('split'), dir, ratio, a, b });
 
 export function clampRatio(r) {
     return Math.max(MIN_RATIO, Math.min(MAX_RATIO, r));
@@ -23,24 +25,36 @@ export function listPanes(node, out = []) {
     return out;
 }
 
+export function listOccupiedPanes(node) {
+    return listPanes(node).filter(p => p.sessionId != null);
+}
+
 export function countPanes(node) {
     return listPanes(node).length;
 }
 
+export function countOccupiedPanes(node) {
+    return listOccupiedPanes(node).length;
+}
+
 export function tiledSessionIds(node) {
-    return new Set(listPanes(node).map(p => p.sessionId));
+    return new Set(listOccupiedPanes(node).map(p => p.sessionId));
 }
 
 export function findPaneById(node, paneId) {
-    if (!node) return null;
+    if (!node || !paneId) return null;
     if (node.type === 'pane') return node.id === paneId ? node : null;
     return findPaneById(node.a, paneId) || findPaneById(node.b, paneId);
 }
 
 export function findPaneBySession(node, sessionId) {
-    if (!node) return null;
+    if (!node || !sessionId) return null;
     if (node.type === 'pane') return node.sessionId === sessionId ? node : null;
     return findPaneBySession(node.a, sessionId) || findPaneBySession(node.b, sessionId);
+}
+
+export function findFirstEmptySlot(node) {
+    return listPanes(node).find(p => p.sessionId == null) ?? null;
 }
 
 export function replaceNode(root, targetId, replacement) {
@@ -66,10 +80,16 @@ export function removePane(root, paneId) {
     return { ...root, a: nextA, b: nextB };
 }
 
+/** Collapses the whole tree to null once no occupied panes remain. */
+export function pruneIfAllEmpty(root) {
+    if (!root || countOccupiedPanes(root) === 0) return null;
+    return root;
+}
+
 export function removeSessionFromLayout(root, sessionId) {
     const found = findPaneBySession(root, sessionId);
     if (!found) return root;
-    return removePane(root, found.id);
+    return pruneIfAllEmpty(removePane(root, found.id));
 }
 
 export function setSplitRatio(root, splitId, ratio) {
@@ -84,13 +104,43 @@ export function setSplitRatio(root, splitId, ratio) {
 }
 
 /**
- * Drops a session onto a target pane's snap zone ('left' | 'right' | 'top' | 'bottom' | 'center').
+ * Places a single session into one of the 9 whole-canvas zones, leaving unused halves/corners
+ * as quiet empty slots ready for future drops.
+ */
+export function placeSessionInCanvasZone(sessionId, zone = 'full') {
+    const p = makePane(sessionId);
+    switch (zone) {
+        case 'left':
+            return { layout: makeSplit('row', p, makePane(null)), activePaneId: p.id };
+        case 'right':
+            return { layout: makeSplit('row', makePane(null), p), activePaneId: p.id };
+        case 'top':
+            return { layout: makeSplit('col', p, makePane(null)), activePaneId: p.id };
+        case 'bottom':
+            return { layout: makeSplit('col', makePane(null), p), activePaneId: p.id };
+        case 'top-left':
+            return { layout: makeSplit('row', makeSplit('col', p, makePane(null)), makePane(null)), activePaneId: p.id };
+        case 'bottom-left':
+            return { layout: makeSplit('row', makeSplit('col', makePane(null), p), makePane(null)), activePaneId: p.id };
+        case 'top-right':
+            return { layout: makeSplit('row', makePane(null), makeSplit('col', p, makePane(null))), activePaneId: p.id };
+        case 'bottom-right':
+            return { layout: makeSplit('row', makePane(null), makeSplit('col', makePane(null), p)), activePaneId: p.id };
+        case 'full':
+        case 'center':
+        default:
+            return { layout: p, activePaneId: p.id };
+    }
+}
+
+/**
+ * Drops a session onto a target pane or empty slot ('left' | 'right' | 'top' | 'bottom' | 'center').
  * Returns { layout, activePaneId, swapped, capped }.
  */
 export function dropSessionOnPane(root, targetPaneId, sessionId, zone) {
     if (!root) {
-        const pane = { type: 'pane', id: makeId('pane'), sessionId };
-        return { layout: pane, activePaneId: pane.id, swapped: false, capped: false };
+        const res = placeSessionInCanvasZone(sessionId, zone === 'center' ? 'full' : zone);
+        return { ...res, swapped: false, capped: false };
     }
 
     const target = findPaneById(root, targetPaneId);
@@ -98,12 +148,43 @@ export function dropSessionOnPane(root, targetPaneId, sessionId, zone) {
 
     const existing = findPaneBySession(root, sessionId);
 
-    // Dropping a pane onto itself does nothing.
+    // Dropping a pane onto itself: center does nothing; an edge splits off an empty slot if room.
     if (existing && existing.id === target.id) {
-        return { layout: root, activePaneId: target.id, swapped: false, capped: false };
+        if (zone === 'center') {
+            return { layout: root, activePaneId: target.id, swapped: false, capped: false };
+        }
+        if (countOccupiedPanes(root) === 1) {
+            const res = placeSessionInCanvasZone(sessionId, zone);
+            return { ...res, swapped: false, capped: false };
+        }
+        if (countPanes(root) >= MAX_PANES) {
+            return { layout: root, activePaneId: target.id, swapped: false, capped: true };
+        }
+        const empty = makePane(null);
+        const dir = (zone === 'left' || zone === 'right') ? 'row' : 'col';
+        const first = (zone === 'left' || zone === 'top') ? target : empty;
+        const second = (zone === 'left' || zone === 'top') ? empty : target;
+        const split = makeSplit(dir, first, second);
+        return {
+            layout: replaceNode(root, target.id, split),
+            activePaneId: target.id,
+            swapped: false,
+            capped: false,
+        };
     }
 
-    // Center drop replaces the target pane (or swaps if the dragged session is already tiled).
+    // Center drop on an empty slot fills it (moving the session out of its old slot if tiled).
+    if (zone === 'center' && target.sessionId == null) {
+        if (existing) {
+            let next = replaceNode(root, target.id, { ...target, sessionId });
+            next = replaceNode(next, existing.id, { ...existing, sessionId: null });
+            return { layout: next, activePaneId: target.id, swapped: true, capped: false };
+        }
+        const next = replaceNode(root, target.id, { ...target, sessionId });
+        return { layout: next, activePaneId: target.id, swapped: false, capped: false };
+    }
+
+    // Center drop on an occupied pane replaces it (or swaps if dragged from another tiled pane).
     if (zone === 'center') {
         if (existing) {
             const targetOldSession = target.sessionId;
@@ -115,27 +196,26 @@ export function dropSessionOnPane(root, targetPaneId, sessionId, zone) {
         return { layout: next, activePaneId: target.id, swapped: false, capped: false };
     }
 
-    // Edge split: if dragged from another tiled pane, move it out first so no duplicate pane appears.
+    // Edge split: if dragged from another tiled pane, remove the source slot first.
     let base = root;
     if (existing) {
         base = removePane(root, existing.id);
     } else if (countPanes(root) >= MAX_PANES) {
-        // At cap: swap into the target pane instead of creating an unreadable 5th sliver.
         const next = replaceNode(root, target.id, { ...target, sessionId });
         return { layout: next, activePaneId: target.id, swapped: false, capped: true };
     }
 
     const liveTarget = findPaneById(base, target.id);
     if (!liveTarget) {
-        const pane = { type: 'pane', id: makeId('pane'), sessionId };
-        return { layout: pane, activePaneId: pane.id, swapped: false, capped: false };
+        const res = placeSessionInCanvasZone(sessionId, zone);
+        return { ...res, swapped: false, capped: false };
     }
 
-    const newPane = { type: 'pane', id: makeId('pane'), sessionId };
+    const newPane = makePane(sessionId);
     const dir = (zone === 'left' || zone === 'right') ? 'row' : 'col';
     const first = (zone === 'left' || zone === 'top') ? newPane : liveTarget;
     const second = (zone === 'left' || zone === 'top') ? liveTarget : newPane;
-    const split = { type: 'split', id: makeId('split'), dir, ratio: 0.5, a: first, b: second };
+    const split = makeSplit(dir, first, second);
 
     return {
         layout: replaceNode(base, liveTarget.id, split),
@@ -145,26 +225,75 @@ export function dropSessionOnPane(root, targetPaneId, sessionId, zone) {
     };
 }
 
-/** Opens a session in the focused pane (or creates one if empty); focuses it if already tiled. */
-export function focusOrOpenSession(root, activePaneId, sessionId) {
+/**
+ * Handles clicking a session row in the Sessions list:
+ * - If it is the only open session on screen → hides it (returns empty canvas).
+ * - If multiple sessions are open and it is focused → unfocuses it (no forced focus).
+ * - If multiple sessions are open and it is unfocused → focuses it.
+ * - If it is not open → replaces the focused pane if one is focused; otherwise fills the first
+ *   empty slot, opens full screen on an empty canvas, or splits beside if under MAX_PANES.
+ */
+export function clickSessionInList(root, activePaneId, sessionId) {
     const existing = findPaneBySession(root, sessionId);
-    if (existing) return { layout: root, activePaneId: existing.id };
+    const occupied = listOccupiedPanes(root);
+
+    if (existing) {
+        if (occupied.length === 1) {
+            return { layout: null, activePaneId: null, action: 'hidden' };
+        }
+        if (activePaneId === existing.id) {
+            return { layout: root, activePaneId: null, action: 'unfocused' };
+        }
+        return { layout: root, activePaneId: existing.id, action: 'focused' };
+    }
+
     if (!root) {
-        const pane = { type: 'pane', id: makeId('pane'), sessionId };
-        return { layout: pane, activePaneId: pane.id };
+        const pane = makePane(sessionId);
+        return { layout: pane, activePaneId: pane.id, action: 'opened' };
     }
-    const target = findPaneById(root, activePaneId) ?? listPanes(root)[0];
-    if (!target) {
-        const pane = { type: 'pane', id: makeId('pane'), sessionId };
-        return { layout: pane, activePaneId: pane.id };
+
+    const focused = activePaneId ? findPaneById(root, activePaneId) : null;
+    if (focused) {
+        return {
+            layout: replaceNode(root, focused.id, { ...focused, sessionId }),
+            activePaneId: focused.id,
+            action: 'replaced',
+        };
     }
+
+    const empty = findFirstEmptySlot(root);
+    if (empty) {
+        return {
+            layout: replaceNode(root, empty.id, { ...empty, sessionId }),
+            activePaneId: empty.id,
+            action: 'filled-slot',
+        };
+    }
+
+    if (countPanes(root) < MAX_PANES) {
+        const anchor = occupied[occupied.length - 1] ?? listPanes(root)[0];
+        const dir = occupied.length === 1 ? 'right' : 'bottom';
+        const res = dropSessionOnPane(root, anchor.id, sessionId, dir);
+        return { layout: res.layout, activePaneId: res.activePaneId, action: 'split' };
+    }
+
+    const fallback = listPanes(root)[0];
     return {
-        layout: replaceNode(root, target.id, { ...target, sessionId }),
-        activePaneId: target.id,
+        layout: replaceNode(root, fallback.id, { ...fallback, sessionId }),
+        activePaneId: fallback.id,
+        action: 'replaced',
     };
 }
 
-/** Computes which snap zone the pointer is over inside a pane rect. */
+/** Opens/focuses a session from outside the list (e.g. Quick Jump or dock-back). */
+export function focusOrOpenSession(root, activePaneId, sessionId) {
+    const existing = findPaneBySession(root, sessionId);
+    if (existing) return { layout: root, activePaneId: existing.id };
+    const res = clickSessionInList(root, activePaneId, sessionId);
+    return { layout: res.layout, activePaneId: res.activePaneId };
+}
+
+/** Computes which snap zone the pointer is over inside a pane rect (5 zones). */
 export function snapZoneForPoint(rect, clientX, clientY, allowSplit = true) {
     if (!allowSplit) return 'center';
     const rx = (clientX - rect.left) / Math.max(1, rect.width);
@@ -180,4 +309,16 @@ export function snapZoneForPoint(rect, clientX, clientY, allowSplit = true) {
     if (min === dRight) return 'right';
     if (min === dTop) return 'top';
     return 'bottom';
+}
+
+/** Computes which of the 9 whole-canvas zones (corners, halves, full) the pointer is over. */
+export function canvasZoneForPoint(rect, clientX, clientY) {
+    const rx = (clientX - rect.left) / Math.max(1, rect.width);
+    const ry = (clientY - rect.top) / Math.max(1, rect.height);
+    const col = rx < 0.30 ? 'left' : rx > 0.70 ? 'right' : 'mid';
+    const row = ry < 0.30 ? 'top' : ry > 0.70 ? 'bottom' : 'mid';
+    if (col === 'mid' && row === 'mid') return 'full';
+    if (col === 'mid') return row;
+    if (row === 'mid') return col;
+    return `${row}-${col}`;
 }

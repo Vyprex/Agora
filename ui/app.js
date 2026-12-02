@@ -6,15 +6,16 @@ import './house-kit/layers.js';
 import './house-kit/marker.js';
 import './house-kit/scrollbar.js';
 import './house-kit/tooltip.js';
+import './house-kit/topbar.js';
 import { motionStore, themeStore } from './house-kit/theme.js';
 import { placeOfStep, settle, startPlaces, stepTo } from './house-kit/places.js';
-import { say } from './house-kit/layers.js';
+import { say, topLayer } from './house-kit/layers.js';
 import { createStore, isPrototype } from './data.js';
 import { renderProtoBar } from './proto/bar.js';
-import { openNextScreenNote, openQuitDialog, renderShell } from './shell.js';
+import { openNextScreenNote, openQuickJump, openQuitDialog, renderShell, syncShellHeader } from './shell.js';
 import { renderSessionsScreen } from './screens/sessions.js';
 import { tickLiveCountdowns } from './session-view.js';
-import { focusOrOpenSession, listPanes, removeSessionFromLayout } from './workspace.js';
+import { clickSessionInList, focusOrOpenSession, listPanes, removeSessionFromLayout } from './workspace.js';
 
 themeStore('agora');
 motionStore('agora');
@@ -38,6 +39,44 @@ const actions = {
         store.update(s => {
             s.ui.route = route;
         });
+        settle(0);
+    },
+    toggleDrawer() {
+        const state = store.get();
+        if (state.ui.route !== 'sessions' || state.ui.protoScenario === 'empty') return;
+        state.ui.drawerOpen = !state.ui.drawerOpen;
+        const ws = appEl.querySelector('.ag-sessions-workspace');
+        if (ws) {
+            ws.classList.toggle('drawer-open', state.ui.drawerOpen);
+            ws.classList.toggle('drawer-closed', !state.ui.drawerOpen);
+            syncShellHeader(appEl, store);
+        } else {
+            store.update(() => {});
+        }
+    },
+    unfocusPane() {
+        if (store.get().ui.activePaneId === null) return;
+        store.update(s => { s.ui.activePaneId = null; });
+    },
+    clickSession(sessionId) {
+        const existingWin = popoutWindows.get(sessionId);
+        if (existingWin && !existingWin.closed) {
+            existingWin.focus();
+            return;
+        }
+        stepTo('#sessions');
+        let actionTaken = null;
+        store.update(s => {
+            s.ui.route = 'sessions';
+            s.ui.maximizedPaneId = null;
+            const res = clickSessionInList(s.ui.layout, s.ui.activePaneId, sessionId);
+            s.ui.layout = res.layout;
+            s.ui.activePaneId = res.activePaneId;
+            actionTaken = res.action;
+        });
+        if (actionTaken === 'hidden') {
+            say('Session hidden — still running in the Sessions list');
+        }
         settle(0);
     },
     openSession(sessionId) {
@@ -73,7 +112,7 @@ const actions = {
             if (!s.ui.poppedOutIds.includes(sessionId)) s.ui.poppedOutIds.push(sessionId);
             s.ui.layout = removeSessionFromLayout(s.ui.layout, sessionId);
             const panes = listPanes(s.ui.layout);
-            s.ui.activePaneId = panes[0]?.id ?? null;
+            s.ui.activePaneId = null;
             if (s.ui.maximizedPaneId && !panes.some(p => p.id === s.ui.maximizedPaneId)) {
                 s.ui.maximizedPaneId = null;
             }
@@ -238,12 +277,18 @@ window.addEventListener('popstate', () => {
     settle(saved ?? 0);
 });
 
-// Keyboard shortcut: Ctrl+B toggles the Sessions drawer when on Sessions.
+// Keyboard shortcuts: Ctrl+B toggles the Sessions list; Ctrl+K opens Quick Jump in variants without .hk-topbar-field.
 window.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
         if (store.get().ui.route !== 'sessions') return;
         e.preventDefault();
-        store.update(s => { s.ui.drawerOpen = !s.ui.drawerOpen; });
+        actions.toggleDrawer();
+        return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        if (e.defaultPrevented || topLayer()) return;
+        e.preventDefault();
+        openQuickJump(appEl, store, actions);
     }
 });
 

@@ -52,16 +52,20 @@ with part 7 (its published limits measured then), the shared GitHub repository w
     countdown ticker and Agora's own part styles (built on house-kit tokens without restyling kit
     parts).
   - `ui/data.js` — single switch choosing invented (`ui/proto/`) vs live data (part 2).
-  - `ui/format.js`, `ui/shell.js` — English number/time formatting, centered narrow-rail shell
-    (Overview, Sessions, Statistics, plus Settings at the foot; no Bell) and Quit dialog.
-  - `ui/workspace.js`, `ui/session-view.js`, `ui/screens/sessions.js` — Screen 1: snapped tiling
-    split tree (up to 4 panes, drag-to-edge split, center swap, clamped divider resizing,
-    maximize/restore), collapsible Sessions drawer, and calm progressive-disclosure Session view.
+  - `ui/format.js`, `ui/shell.js` — English number/time formatting, top-bar shell (three
+    prototype comparison variants: calm 60 px house top bar, 60 px top bar with centered `Ctrl+K`
+    Quick Jump, and 44 px slim bar; fixed Sessions list toggle, Quick Jump dialog, and Quit
+    dialog).
+  - `ui/workspace.js`, `ui/session-view.js`, `ui/screens/sessions.js` — Screen 1: spatial snapped
+    tiling split tree with empty slots (up to 4 areas, free placement into halves/corners even
+    for the first or sole session, visible drop areas while dragging, clamped draggable dividers,
+    maximize/restore, click-to-hide single session, optional unfocus on multi-pane), smooth-sliding
+    Sessions drawer, and calm progressive-disclosure Session view.
   - `ui/popout.html`, `ui/popout.js` — standalone pop-out window host synchronized with the main
     workspace so any session can detach to its own window and dock back.
   - `ui/proto/data.js`, `ui/proto/bar.js` — single invented dataset (§14) and slim collapsible
-    prototype bar outside the app (state switcher and Windows tray menu preview), gated by
-    `isPrototype`.
+    prototype bar outside the app (shell variant switcher, state switcher, and accounts-only
+    Windows tray menu preview), gated by `isPrototype`.
   - `ui/house-kit/` — verbatim copy of the H7 house kit (*The interface*).
 
 Core and adapter trees grow from part 2.
@@ -201,10 +205,12 @@ app alone leaves the prototype behind for good.
 ### Own parts & reusable code
 
 - **Snapped tiling workspace & pop-out host** (`ui/workspace.js`, `ui/screens/sessions.js`,
-  `ui/popout.html`, `ui/popout.js`, `ui/agora.css`): binary split tree (up to 4 structured panes,
-  snap-to-edge Left/Right/Top/Bottom splitting, center replace/swap, clamped draggable dividers,
-  maximize/restore, hiding a pane without stopping its session), collapsible compact Sessions
-  drawer, and standalone synchronized pop-out windows.
+  `ui/popout.html`, `ui/popout.js`, `ui/agora.css`): spatial binary split tree with empty slots
+  (up to 4 areas, whole-canvas 9-zone drop blueprint for corners/halves/full even for the first
+  or sole session, visible per-pane split guides while dragging, center swap/replace, clamped
+  draggable dividers, maximize/restore, click-to-hide single session, optional focus with
+  click-outside unfocus), smooth-sliding Sessions drawer with fixed top-left toggle, and
+  standalone synchronized pop-out windows.
 - **Session view & account quota popover** (`ui/session-view.js`, `ui/format.js`, `ui/agora.css`):
   slim single-line pane bar with clickable account/quota chip (opening live window bars,
   clock-anchored reset countdowns, pace, switch and terminal handoff), conversation stream reacting
@@ -212,9 +218,10 @@ app alone leaves the prototype behind for good.
   compactions, switch dividers, inline permissions/questions, unknown CLI events at Full), and
   composer with footer selectors (model, effort, mode, context ring, `/` commands, `@` files,
   attachments, queued messages), identical across CLIs with adapter-lacked controls omitted.
-- **Prototype bar & tray menu preview** (`ui/proto/bar.js`, `ui/agora.css`): slim collapsible
-  out-of-app bar gated by `isPrototype` for screen states and Windows tray menu preview (local
-  until the house kit's prototype bar arrives).
+- **Prototype bar, top-bar variants & tray menu preview** (`ui/proto/bar.js`, `ui/shell.js`,
+  `ui/agora.css`): slim collapsible out-of-app bar gated by `isPrototype` for comparing top-bar
+  shell variants (`Top bar`, `Top bar + Ctrl K`, `Slim bar`), screen states, and accounts-only
+  Windows tray menu preview (local until the house kit's prototype bar arrives).
 
 ---
 

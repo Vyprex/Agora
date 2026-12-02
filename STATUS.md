@@ -2,40 +2,19 @@
 
 ## Now
 
-**Round:** Part 1 — The concept (in flight; Screen 1 redesigned, built and browser-verified).
-**Build:** none yet (part 2); no Playwright suite yet (Playwright not installed in repo or
-`house-style`; `closing-layout.mjs` clean and headless Chrome CDP verified Screen 1 — 0 errors,
-13/13 assertions green, single & split screenshots visually audited).
-**Done this session:** Researched multi-agent and tiling workspace patterns (VS Code / Dockview,
-Cursor / Claude Desktop / Zed, Tauri v2 multi-window) and agreed redesigned structure with the
-owner: centered narrow rail (Overview / Sessions / Statistics + Settings alone at foot; Bell
-removed), snapped tiling workspace (drag to Left/Right/Top/Bottom edges to split up to 4 panes,
-Center to replace/swap, clamped draggable dividers, maximize/restore, hide pane without stopping
-session), collapsible compact Sessions drawer (`Ctrl+B`), standalone synced pop-out windows
-(`ui/popout.html`, `ui/popout.js`), and decluttered 44 px pane bar with progressive-disclosure
-account/quota and options popovers plus composer-footer controls (`ui/session-view.js`,
-`ui/workspace.js`, `ui/screens/sessions.js`, `ui/shell.js`, `ui/agora.css`, `ui/proto/bar.js`).
-**In flight:** Screen 1 awaiting owner's review in desktop browser; Screens 2–5 not built yet.
-**Left on disk:** none (verification scripts and screenshots kept in scratch outside repo; all
-prototype files committed in git).
-**Exact next step:** Owner inspects rebuilt Screen 1 (`node ui/house-kit/tools/serve.mjs 0`,
-`/index.html`) — centered rail, Sessions drawer collapse/drag-split, divider resize, maximize,
-pop-out window, and calm Session view. Once agreed (plus any tweaks), record Screen 1 in § Done
-and build Screen 2 (Start dialog & Switch dialog).
+**Round:** Part 1 — The concept (in flight; Screen 1 revised with top-bar variants, spatial tiling, optional focus, and accounts-only tray).
+**Build:** none yet (part 2); no Playwright suite yet (static closing-layout check clean and headless Chrome CDP verified Screen 1 — 0 errors, 17/17 assertions green, all 3 shell variants, 9-zone drag overlay, empty slots, and tray visually audited).
+**Done this session:** Addressed owner's Screen 1 review: replaced the 80 px narrow rail with three switchable top-bar shell variants in the prototype bar (`Top bar` calm 60 px house bar, `Top bar + Ctrl K` with centered Quick Jump dialog, and `Slim bar` 44 px with 3 places; `ui/shell.js`, `ui/proto/bar.js`), replaced abrupt drawer toggle and floating bottom-left pill with a fixed top-left sidebar toggle and smooth slide transition (`ui/app.js`, `ui/screens/sessions.js`, `ui/agora.css`), added empty slots and whole-canvas 9-zone drag blueprint plus per-pane visible split guides so even the first or sole session drops into any half or corner (`ui/workspace.js`, `ui/screens/sessions.js`), changed list click on a single session to hide it and made multi-pane focus optional with click-again or click-outside unfocus, and trimmed the tray preview to Accounts + quick actions (zero session rows).
+**In flight:** Screen 1 awaiting owner's review in desktop browser (pick one of the 3 top-bar variants and verify tiling/focus/drawer/tray); Screens 2–5 not built yet.
+**Left on disk:** none (verification script and screenshots kept in scratch outside repo; all prototype files committed in git).
+**Exact next step:** Owner inspects updated Screen 1 (`node ui/house-kit/tools/serve.mjs 0`, `/index.html`), picks a shell variant (`Top bar`, `Top bar + Ctrl K`, or `Slim bar`), and confirms drawer slide, 9-zone drag/empty slots, single-hide/multi-unfocus, and accounts-only tray. Once agreed, remove the unchosen shell variants, record Screen 1 in § Done, and build Screen 2 (Start dialog & Switch dialog).
 **Not yet confirmed by the owner:**
-1. Redesigned Screen 1 — centered rail (Overview / Sessions / Statistics + Settings), snapped
-   tiling workspace, collapsible Sessions drawer, pop-out windows, calm Session view & popovers,
-   and Tray preview.
-**Waiting on the owner:** Screen 1 review in the desktop browser (and `/clear` + `go` handover).
-**Part 1 in `agy`:** Playwright reach check (Chrome & WebView2 debugging port) is provisional until
-a Claude session in `house-style` reruns it; Playwright is not installed locally yet, so no suite
-is built on it.
-**Turned-down alternatives (agreed):** Bell in the rail (removed per owner), Variant A/B fixed
-split vs table layouts, tabs stacked inside each split pane (center drop swaps/replaces instead),
-free-floating overlapping windows inside the canvas (snapped tiling grid instead), 3-row header
-with inline limit strips and permanently exposed verbosity/automation controls.
-**Open questions** (numbered as § Next cites them; 1 settled in manifest; rail places, Bell
-removal, tiling model and verbosity placement settled above):
+1. Screen 1 shell variant choice (`Top bar`, `Top bar + Ctrl K`, or `Slim bar`).
+2. Smooth anchored drawer collapse, 9-zone corner/half placement with empty slots & visible drop areas, single-session hide / multi-pane unfocus, and accounts-only tray preview.
+**Waiting on the owner:** Screen 1 review in desktop browser + `/clear` and `go` handover (context crossed 150k).
+**Part 1 in `agy`:** Playwright reach check (Chrome & WebView2 debugging port) is provisional until a Claude session in `house-style` reruns it; Playwright is not installed locally yet.
+**Turned-down alternatives (agreed):** Narrow 80 px left rail (felt packed beside Sessions drawer), hover-to-peek drawer overlay (owner chose click/`Ctrl+B` only), individual sessions / Needs attention list in the tray (accounts + quick actions only), Bell in navigation, Variant A/B fixed split vs table layouts, tabs inside split panes, free-floating overlapping windows, 3-row header with permanently exposed verbosity/automation controls.
+**Open questions** (numbered as § Next cites them; 1 settled in manifest; rail replaced by top-bar variants, tray trimmed to accounts):
 
 2. **Near-limit mark**: whether & when marked (Claude `allowed_warning`; `agy` fraction). (part 5)
 3. **Profile own vs linked entries** (junctions, hard links vs symlinks/dev mode; `installation_id`,

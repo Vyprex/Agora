@@ -1,21 +1,21 @@
 // Prototype bar outside the app (manifest: The interface; gated by isPrototype).
 // Slim and collapsible so the real workspace silhouette can be judged cleanly, while keeping
-// scenario switching, tray preview, and data reset one click away.
+// shell variant comparison, scenario switching, accounts-only tray preview, and reset one click away.
 
 import { iconSvg } from '../house-kit/icons.js';
 import { close, say } from '../house-kit/layers.js';
-import { collectNeedsAttention, esc, fmtPercent, fmtRemaining } from '../format.js';
+import { esc, fmtPercent, fmtRemaining } from '../format.js';
 
 export function renderProtoBar(host, store, actions) {
     const state = store.get();
-    const needs = collectNeedsAttention(state);
-    const trayAmber = needs.length > 0;
+    const anyAccountIssue = state.ui.protoScenario !== 'empty'
+        && state.accounts.some(a => a.state !== 'ready');
     const collapsed = state.ui.protoBarCollapsed;
 
     if (collapsed) {
         host.innerHTML = `
             <button type="button" class="ag-proto-pill" id="proto-expand-btn" data-proto title="Show prototype controls">
-                <span class="ag-tray-dot ${trayAmber ? 'warn' : ''}" aria-hidden="true"></span>
+                <span class="ag-tray-dot ${anyAccountIssue ? 'warn' : ''}" aria-hidden="true"></span>
                 <span>Prototype</span>
             </button>
         `;
@@ -30,8 +30,17 @@ export function renderProtoBar(host, store, actions) {
             <span class="ag-proto-tag">Prototype · Part 1</span>
 
             <div class="ag-proto-group">
+                <span class="ag-proto-label">Shell</span>
+                <hk-segmented class="hk-segmented hk-own-widths" id="proto-shell-variant" value="${esc(state.ui.shellVariant)}">
+                    <button type="button" data-value="topbar">Top bar</button>
+                    <button type="button" data-value="topbar-search">Top bar + Ctrl K</button>
+                    <button type="button" data-value="slim">Slim bar</button>
+                </hk-segmented>
+            </div>
+
+            <div class="ag-proto-group">
                 <span class="ag-proto-label">State</span>
-                <hk-segmented class="hk-segmented" id="proto-scenario" value="${esc(state.ui.protoScenario)}">
+                <hk-segmented class="hk-segmented hk-own-widths" id="proto-scenario" value="${esc(state.ui.protoScenario)}">
                     <button type="button" data-value="full">Full (12)</button>
                     <button type="button" data-value="empty">Empty</button>
                     <button type="button" data-value="all-refused">All refused</button>
@@ -41,8 +50,8 @@ export function renderProtoBar(host, store, actions) {
 
             <div class="ag-proto-end">
                 <button type="button" class="hk-button small quiet" data-menu="proto-tray-popover" id="proto-tray-btn">
-                    <span class="ag-tray-dot ${trayAmber ? 'warn' : ''}" aria-hidden="true"></span>
-                    Tray preview${trayAmber ? ` (${needs.length})` : ''}
+                    <span class="ag-tray-dot ${anyAccountIssue ? 'warn' : ''}" aria-hidden="true"></span>
+                    Tray preview
                 </button>
                 <button type="button" class="hk-button small quiet" id="proto-reset-btn">
                     ${iconSvg('reset')}
@@ -56,12 +65,18 @@ export function renderProtoBar(host, store, actions) {
         <hk-popover id="proto-tray-popover" class="hk-popover ag-tray-popover" label="Windows tray menu preview"></hk-popover>
     `;
 
+    host.querySelector('#proto-shell-variant')?.addEventListener('change', e => {
+        store.update(s => { s.ui.shellVariant = e.detail.value; });
+    });
+
     host.querySelector('#proto-scenario')?.addEventListener('change', e => {
         applyScenario(store, e.detail.value);
     });
 
     host.querySelector('#proto-reset-btn')?.addEventListener('click', () => {
+        const keepVariant = store.get().ui.shellVariant;
         store.reset();
+        store.update(s => { s.ui.shellVariant = keepVariant; });
         say('Prototype data reset');
     });
 
@@ -77,8 +92,10 @@ export function renderProtoBar(host, store, actions) {
 }
 
 function applyScenario(store, scenario) {
+    const keepVariant = store.get().ui.shellVariant;
     store.reset();
     store.update(s => {
+        s.ui.shellVariant = keepVariant;
         s.ui.protoScenario = scenario;
         if (scenario === 'all-refused') {
             for (const acc of s.accounts) {
@@ -115,30 +132,10 @@ function applyScenario(store, scenario) {
 
 function drawTrayMenu(popover, store, actions) {
     const state = store.get();
-    const needs = collectNeedsAttention(state);
     const now = Date.now();
-    const stoppedWork = state.sessions.filter(s => s.state === 'stopped-limit' && s.accountId === 'acc-claude-work');
     const runningForQuit = state.ui.protoScenario === 'empty'
         ? 0
         : state.sessions.filter(s => ['starting', 'working', 'waiting', 'idle', 'stopped-limit'].includes(s.state)).length;
-
-    const needsHtml = needs.length
-        ? `
-            <div class="ag-tray-section">Needs attention (${needs.length})</div>
-            ${needs.slice(0, 4).map(item => `
-                <button type="button" class="ag-tray-item" data-tray-session="${esc(item.sessionId ?? '')}" data-tray-route="${esc(item.route ?? 'sessions')}">
-                    <span class="ag-tray-item-main">${esc(item.title)}</span>
-                    <span class="ag-tray-item-sub">${esc(item.detail)}</span>
-                </button>
-            `).join('')}
-            ${stoppedWork.length > 1 ? `
-                <button type="button" class="ag-tray-item ag-tray-accent" data-tray-action="switch-all">
-                    <span class="ag-tray-item-main">Switch all ${stoppedWork.length} stopped Claude sessions → Personal</span>
-                </button>
-            ` : ''}
-            <hr class="ag-tray-sep">
-        `
-        : '';
 
     const accountsHtml = state.ui.protoScenario === 'empty'
         ? ''
@@ -168,7 +165,6 @@ function drawTrayMenu(popover, store, actions) {
                 <span class="ag-tray-item-main">Open Agora</span>
             </button>
             <hr class="ag-tray-sep">
-            ${needsHtml}
             ${accountsHtml}
             <button type="button" class="ag-tray-item" data-tray-action="new-session">
                 <span class="ag-tray-item-main">New session…</span>
@@ -190,9 +186,7 @@ function drawTrayMenu(popover, store, actions) {
         const act = btn.dataset.trayAction;
         if (act === 'new-session') actions.openNewSessionStub();
         else if (act === 'refresh') actions.refreshLimits();
-        else if (act === 'switch-all') actions.switchAll('acc-claude-work', 'acc-claude-personal');
         else if (act === 'quit') actions.requestQuit();
-        else if (btn.dataset.traySession) actions.openSession(btn.dataset.traySession);
         else if (btn.dataset.trayRoute) actions.navigate(btn.dataset.trayRoute);
     };
 }

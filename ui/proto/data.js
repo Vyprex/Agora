@@ -1086,6 +1086,7 @@ function initialState() {
         ui: {
             route: 'sessions',
             protoScenario: 'full',  // 'full' | 'empty' | 'all-refused' | 'error'
+            shellVariant: 'topbar', // 'topbar' | 'topbar-search' | 'slim'
             protoBarCollapsed: false,
             drawerOpen: true,
             endedGroupOpen: false,
