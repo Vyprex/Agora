@@ -5,21 +5,22 @@
 **Round:** Part 1 — The concept (in flight; Screen 1 Toggle & Drop variants picked, 6 follow-up polish items + 3 quick questions ready for next turn).
 **Build:** none yet (part 2); no Playwright suite yet (static closing-layout check clean and headless Chrome CDP verified `2ef4c9b` — 33/33 assertions, 0 errors).
 **Done this session:** Built and browser-verified all 6 Screen 1 refinements + Toggle/Drop prototype variants (`2ef4c9b`). Collected owner's review: chose **`After nav`** for the sidebar toggle (drop `Edge tab` and `Pane corner`) and **`2×2 grid`** for drop preview (drop `Snap bar`), and gave specific follow-up items & questions for the final Screen 1 pass.
-**In flight:** Next Screen 1 polish pass (after `/clear` + owner's reply on the 3 questions below):
+**In flight:** Next Screen 1 polish pass (after `/clear` + owner's `go` & quick yes/no on #3):
 1. Remove unchosen `Edge tab`, `Pane corner`, and `Snap bar` prototype variants (keep `After nav` toggle & `2×2 grid` drop preview).
-2. Remove the `Filter sessions…` search box from the Sessions drawer (not needed).
-3. Fix in-session Find highlighting so it never shifts font size, wrapping, or flex gaps (use CSS Custom Highlight API `CSS.highlights` + `::highlight(...)` — zero DOM mutations — with a zero-padding fallback if needed).
-4. Move **Maximize pane** right next to **Hide pane (`×`)** at the far right of `.ag-pane-actions` (`[Account chip] [Find] [⋮] [Maximize] [×]`).
-5. Add a **user-message jump rail** along the right edge of each session stream (one small dot per user prompt when 2+ user messages exist, tooltip preview on hover, active dot lit while scrolling, click smoothly scrolls to that prompt).
-6. Settle 3 owner questions before coding: (a) `Split right` / `Split down` in `⋮` — remove them (recommended) or split into an empty area instead of grabbing a random session; (b) drawer grouping — add `Status (default)` / `Project` toggle (keeping Date grouping for Screen 4 archive); (c) pane focus — drop explicit pane focus (recommended: click opens into empty slot / splits, drag onto pane replaces/swaps, `Ctrl+F` follows last-clicked pane) vs keep explicit focus.
+2. Remove the `Filter sessions…` search box from the Sessions drawer (keep Status grouping as-is for now; revisit Projects/folders when designing Screen 2's Start dialog).
+3. Remove `Split right` / `Split down` from the pane `⋮` menu.
+4. Fix in-session Find highlighting so it never shifts font size, wrapping, or flex gaps (CSS Custom Highlight API `CSS.highlights` + `::highlight(...)` — zero DOM mutations).
+5. Move **Maximize pane** right next to **Hide pane (`×`)** at the far right of `.ag-pane-actions` (`[Account chip] [Find] [⋮] [Maximize] [×]`).
+6. Add a **user-message jump rail** along the right edge of each session stream (one small dot per user prompt when 2+ user messages exist, hover preview, active dot lit while scrolling, click scrolls to that prompt).
+7. One remaining choice: drop explicit pane focus (recommended: click opens into empty slot / splits, drag replaces/swaps, `Ctrl+F` targets last-clicked pane) vs keep explicit focus.
 **Left on disk:** none (all code committed in `2ef4c9b`).
-**Exact next step:** After `/clear` and owner's `go` + answers to the 3 questions, build items 1–6 in `ui/shell.js`, `ui/screens/sessions.js`, `ui/session-view.js`, `ui/workspace.js`, `ui/proto/bar.js`, `ui/proto/data.js`, and `ui/agora.css`, verify in headless Chrome, update `PROJECT_MANIFEST.md`, commit, and get final Screen 1 sign-off before Screen 2.
+**Exact next step:** After `/clear` and owner's `go` + call on #7 (drop explicit pane focus?), build items 1–7 in `ui/shell.js`, `ui/screens/sessions.js`, `ui/session-view.js`, `ui/workspace.js`, `ui/proto/bar.js`, `ui/proto/data.js`, and `ui/agora.css`, verify in headless Chrome, update `PROJECT_MANIFEST.md`, commit, and get final Screen 1 sign-off before Screen 2.
 **Not yet confirmed by the owner:**
-1. Answers on `Split right/down` in `⋮`, drawer `Status / Project` grouping, and dropping explicit pane focus.
+1. Confirm dropping explicit pane focus (recommended) vs keeping it.
 2. Final Screen 1 sign-off once this polish pass is built.
-**Waiting on the owner:** `/clear` + `go` with answers on those 3 questions.
+**Waiting on the owner:** `/clear` + `go` (plus quick yes/no on dropping explicit pane focus).
 **Part 1 in `agy`:** Playwright reach check (Chrome & WebView2 debugging port) is provisional until a Claude session in `house-style` reruns it; Playwright is not installed locally yet.
-**Turned-down alternatives (agreed):** Narrow 80 px left rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab` & `Pane corner` toggle variants, `Snap bar` drop variant, drawer search box, hover-to-peek drawer overlay, individual sessions in the tray, splitting deeper than `/4`, colliding 3×3 drop grid, closing a pane resizing sibling panes, Bell in navigation, tabs inside panes, floating overlapping windows, 3-row session header.
+**Turned-down alternatives (agreed):** Narrow 80 px left rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab` & `Pane corner` toggle variants, `Snap bar` drop variant, drawer search box, `Split right`/`Split down` in pane `⋮`, Project/Date drawer grouping for now (revisit with Projects in Screen 2), hover-to-peek drawer overlay, individual sessions in the tray, splitting deeper than `/4`, colliding 3×3 drop grid, closing a pane resizing sibling panes, Bell in navigation, tabs inside panes, floating overlapping windows, 3-row session header.
 **Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav` toggle, `2×2 grid` drop, `/4` tiling cap, Find in header & accounts-only tray settled):
 
 2. **Near-limit mark**: whether & when marked (Claude `allowed_warning`; `agy` fraction). (part 5)
