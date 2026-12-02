@@ -2,82 +2,55 @@
 
 ## Now
 
-**Round:** none in flight — the repository is set up; part 1, the concept, leads § Next.
-**Build:** none yet (part 2 brings it); no tests yet (part 1 brings the Playwright UI suite).
-**Exact next step:** the owner says which Round to start.
-**Part 1 runs in `agy`** (the owner, 2026-12-02; Claude's usage goes to Manhwara's carry). Its
-Playwright result (whether it reaches the pages served to Chrome and through WebView2's debugging
-port) is provisional until a Claude session in house-style reruns it (house-style `STATUS.md`
-§ Next *Agora's Playwright reach*): record here what was run and what it showed, and build no
-suite on it until then. The screens go ahead on the owner's screen-by-screen agreeing.
-**Open questions**, numbered as § Next cites them (1, the name, is settled in the manifest):
+**Round:** Part 1 — The concept (in flight; Screen 1 built and browser-verified).
+**Build:** none yet (part 2); no Playwright suite yet (Playwright not installed in repo or
+`house-style`; headless Chrome CDP verified Screen 1 — 0 errors, 12 assertions green).
+**Done this session:** Agreed Part 1 plan and 4 taste decisions (narrow rail with Sessions /
+Accounts / Usage + Bell & Settings at foot; Sessions Variant A Split vs Variant B List→View side
+by side; 3 verbosity levels Quiet / Standard / Full; tray menu items). Built prototype foundation
+(`ui/index.html`, `ui/app.js`, `ui/agora.css`, `ui/data.js`, `ui/format.js`, `ui/shell.js`,
+`ui/proto/data.js`, `ui/proto/bar.js`) and Screen 1 (`ui/screens/sessions.js`). Ran
+`closing-layout.mjs` (pass) and headless Chrome CDP check on `ui/index.html` (all checks green).
+**In flight:** Screen 1 awaiting owner's look in desktop browser; Screens 2–5 not built yet.
+**Left on disk:** none (verification ran from scratch dir outside repo; all prototype files in git).
+**Exact next step:** Owner inspects Screen 1 (`node ui/house-kit/tools/serve.mjs 0`, `/index.html`)
+and chooses Variant A vs Variant B (plus any tweaks); then remove unchosen variant, record Screen 1
+in § Done, and build Screen 2 (Start dialog & Switch dialog).
+**Not yet confirmed by the owner:**
+1. Screen 1 — Sessions & Session view (Variant A Split vs Variant B List→View), Bell panel, Tray
+   menu preview, verbosity levels (Quiet / Standard / Full).
+**Waiting on the owner:** Screen 1 review & variant choice.
+**Part 1 in `agy`:** Playwright reach check (Chrome & WebView2 debugging port) is provisional until
+a Claude session in `house-style` reruns it; Playwright is not installed locally yet, so no suite
+is built on it.
+**Turned-down alternatives (agreed):** 4-place rail (Rules separate from Accounts), 2- or 4-level
+verbosity, minimal tray menu, building all 5 screens before first review.
+**Open questions** (numbered as § Next cites them; 1 settled in manifest; places, verbosity, tray
+menu settled above, session layout awaiting Variant A/B pick):
 
-2. **The near-limit mark**: whether an account is marked near its limit, and at what (Claude
-   Code's own `allowed_warning`; a used fraction for `agy`, which has no mark of its own). Left
-   open for now. (part 5)
-3. **Which entries are each account's own, and how the rest is linked**, and that each CLI works
-   with everything but its own linked (a history, skills and plugins behind junctions, single
-   files behind hard links, §5.2). Measured in the part: whether each CLI's own writes keep a
-   hard link; a file a CLI always replaces becomes a symbolic link, and the owner then turns on
-   developer mode; whether an entry beside the login is per account after all (`agy`'s
-   `installation_id`, Claude Code's `sessions/`). (parts 3, 4)
-4. **User-scope MCP servers of Claude Code**: they live in `.claude.json` beside the account and
-   cannot be linked as a whole; how a profile gets them without the manager writing the CLI's
-   file. (part 3)
-5. **An `agy` conversation resumed by id on another profile.** Across accounts it resumes: a
-   conversation another account started has resumed after the Google login was switched. Open is
-   only the profile's own `conversation_summaries.db`: whether a conversation it does not list
-   resumes by id, and whether it then shows in that profile's list. (parts 4, 6)
+2. **Near-limit mark**: whether & when marked (Claude `allowed_warning`; `agy` fraction). (part 5)
+3. **Profile own vs linked entries** (junctions, hard links vs symlinks/dev mode; `installation_id`,
+   Claude `sessions/`). (parts 3, 4)
+4. **Claude user-scope MCP servers** in `.claude.json` without manager writing CLI files. (part 3)
+5. **`agy` resume by id across profiles** vs `conversation_summaries.db`. (parts 4, 6)
 6. **How `agy` reports a limit refusal over ACP.** (part 4)
-7. **A Claude session with signed thinking resumed on the other account**: works in practice so
-   far; no report of it failing after an account change, several after a model change. (part 6)
-8. **Whether Claude Code's `get_usage` starts a five-hour window** on an account with none
-   running; it makes no model request, so it should not. (part 5)
-9. **Credits in `agy`** (Google One AI credits, `useG1Credits`, a lead not yet checked): whether
-   they exist and how they show. (part 5)
-10. **A terminal command** (status, switch), and whether the status-line command (§11.4) prints
-    a text of its own (for a PC whose status line is the command alone): wanted or not, the
-    owner's to say. (later)
-11. **Whether each CLI's reported command list is exactly what its structured mode takes**
-    (Claude Code's `initialize` `commands`, `agy`'s `available_commands_update`, §6.3): a listed
-    command that fails there is left out by the adapter. (parts 2, 4)
-12. **Claude Code's permission requests and interrupt in `stream-json`**: that `can_use_tool`
-    arrives with `--permission-prompts host` alone, and how an interrupted turn is written to
-    the transcript. (part 2)
-13. **`claude auth login` through a pipe**: that its browser sign-in, and its request for a
-    pasted code where the browser cannot return, work when the manager runs it rather than a
-    terminal. (part 3)
-14. **Running sessions, both CLIs**: that Claude Code's `sessions/` record names every running
-    session, the structured mode's included, and leaves none behind a crashed process (the
-    process check covers it); whether `agy` keeps any such record. (parts 3, 4)
-15. **How `agy` reports background work over ACP** (its subagents, `teamwork`, `swarm`), so the
-    stopping point can wait for it (§7.1). (part 4)
-16. **`agy`'s projects** (`--project`, `.gemini/config/projects`): how a session's project
-    relates to its folder (§6.2), and whether the start dialog offers it. (part 4)
-17. **One-hour cache writes.** Claude Code's transcripts count five-minute and one-hour cache
-    writes apart (`cache_creation`); Anthropic prices the second at twice the input price, the
-    first at 1.25 times, and OpenRouter's list carries one cache-write price. The rows keep the
-    two counts apart; how a one-hour write is priced without a hand-kept table is settled with
-    the prices. (part 7)
-18. ***Send now* for a message queued during a turn**: what each CLI's own key for it does
-    (interrupt and send, or put the message into the running turn), and how that reaches the
-    structured modes; the adapter does the same. And what an interrupt does to a message still
-    queued (sent, kept or dropped), so the box takes back only what was dropped (§6.3). (parts
-    2, 4)
-19. **Claude Code's `get_usage` on a running session's pipe**: that it is answered during a turn
-    as between turns, without disturbing the turn. Else the running session is asked between
-    turns and a separate process reads during one. (part 5)
-20. **A message queued when a limit refuses the turn**: whether Claude Code runs it as the next
-    turn (refused at once) and whether the conversation then holds it, so *Continue* on the new
-    account answers it, or drops it, so it is sent there in its place (§6.3). (part 6)
-21. **When Claude Code writes `session-owner` after a `/login`**: at the sign-in or at the next
-    message; it decides how long a terminal session's limit figure waits for its account
-    (§11.4). (part 7)
-
-Also open: the places, how sessions are laid out, the verbosity levels (§6.3) and the tray's
-menu (§11.3, built in part 9), settled in the concept with the owner (part 1); which sign-in
-path `agy` takes into a new profile (§4.2, part 4); a message typed during a turn in Claude
-Code's structured mode, so far measured on interactive sessions only (§4.2, part 2).
+7. **Claude signed thinking resumed on another account** (works so far across accounts). (part 6)
+8. **Whether Claude `get_usage` starts a 5-hour window** when none is running. (part 5)
+9. **Credits in `agy`** (`useG1Credits` lead): whether they exist and how they show. (part 5)
+10. **Terminal command** (status, switch) and whether status-line prints own text. (later)
+11. **CLI reported command lists** vs what structured mode actually accepts (§6.3). (parts 2, 4)
+12. **Claude `can_use_tool` & interrupt in `stream-json`**: flags and transcript shape. (part 2)
+13. **`claude auth login` through a pipe**: browser sign-in and pasted-code flow. (part 3)
+14. **Running sessions, both CLIs**: Claude `sessions/` accuracy; whether `agy` has one. (parts 3, 4)
+15. **How `agy` reports background work over ACP** (subagents, teamwork, swarm). (part 4)
+16. **`agy` projects** (`--project`, `.gemini/config/projects`) vs folder (§6.2). (part 4)
+17. **One-hour cache writes** pricing without a hand-kept table. (part 7)
+18. ***Send now* and interrupt for queued messages** in structured modes (§6.3). (parts 2, 4)
+19. **Claude `get_usage` on a running session's pipe** during a turn. (part 5)
+20. **Queued message when a limit refuses the turn**: kept or dropped (§6.3). (part 6)
+21. **When Claude writes `session-owner` after `/login`** (§11.4). (part 7)
+Also open: `agy` sign-in path into new profile (§4.2, part 4); Claude structured-mode queued
+messages (§4.2, part 2).
 
 ---
 
@@ -154,6 +127,21 @@ countdown is the nearest and is looked at before a limit figure is drawn.
   until Claude reruns it (§ Now).
 - The invariant *nothing listens beyond the PC* holds: a WebView2 debugging port only in a
   development build, on loopback, never in the installed manager.
+
+**For the house interface:** Multi-line text field (`<textarea>` in the house look with focus,
+validation and resize rules), on the Session view's message box (`ui/screens/sessions.js`), because
+a single-line `hk-field` cannot hold multi-line prompts with Shift+Enter; using a kit-tokenized
+`<textarea>` meanwhile (joins Vocara's/Novara's waiting several-line field).
+
+**For the house interface:** Monospaced code / unified diff display block, on the Session view's
+tool input/output, raw unknown CLI events and edit diffs (`ui/screens/sessions.js`), because no kit
+part formats monospace output or diff lines; using kit-tokenized `<pre>` blocks meanwhile (joins
+Novara's waiting code field).
+
+**For the house interface:** Prototype bar outside the app (layout variant switcher, screen state
+switcher and out-of-window previews), on every concept screen (`ui/proto/bar.js`), because every
+house-interface prototype switches variants and states before the owner agrees each screen; using a
+local bar built from `hk-segmented` and `hk-button` meanwhile.
 
 ### Part 2 — The core, the Claude adapter and the stand-ins
 

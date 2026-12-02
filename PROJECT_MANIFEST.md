@@ -46,8 +46,20 @@ with part 7 (its published limits measured then), the shared GitHub repository w
 
 ## Package tree
 
-No code yet; the tree grows with part 2. `ui/house-kit/` holds the house kit's copy
-(*The interface*).
+- `ui/` — the desktop web interface and Part 1 prototype (served by `ui/house-kit/tools/serve.mjs 0`
+  at `/index.html`):
+  - `ui/index.html`, `ui/app.js`, `ui/agora.css` — entry page, router, live countdown ticker and
+    Agora's own part styles (built on house-kit tokens without restyling kit parts).
+  - `ui/data.js` — single switch choosing invented (`ui/proto/`) vs live data (part 2).
+  - `ui/format.js`, `ui/shell.js` — English number/time formatting, narrow-rail shell, Bell panel
+    and Quit dialog.
+  - `ui/screens/sessions.js` — Screen 1: Sessions & Session view (Variant A split and Variant B
+    list-to-view while the owner compares them).
+  - `ui/proto/data.js`, `ui/proto/bar.js` — single invented dataset (§14) and prototype bar outside
+    the app (layout/state switcher and Windows tray menu preview), gated by `isPrototype`.
+  - `ui/house-kit/` — verbatim copy of the H7 house kit (*The interface*).
+
+Core and adapter trees grow from part 2.
 
 ---
 
@@ -183,7 +195,18 @@ app alone leaves the prototype behind for good.
 
 ### Own parts & reusable code
 
-- None.
+- **Session view & layout variants** (`ui/screens/sessions.js`, `ui/agora.css`): conversation
+  stream reacting to Quiet/Standard/Full verbosity (messages, thinking, plans, collapsible tool
+  calls, nested subagents, unified edit diffs, compactions, account switch dividers, raw unknown
+  CLI events at Full, inline permission requests and questions, background work strip, and composer
+  with queued messages, `/` commands and `@` files), identical across CLIs with adapter-lacked
+  controls omitted.
+- **Account limit strip & clock-anchored countdowns** (`ui/screens/sessions.js`, `ui/format.js`,
+  `ui/agora.css`): per-window usage bars, wall-clock remaining reset times, pace estimates, stale
+  age marks, and shared automation countdown notices.
+- **Prototype bar & tray menu preview** (`ui/proto/bar.js`, `ui/agora.css`): out-of-app bar gated
+  by `isPrototype` for side-by-side layout variants, screen states and Windows tray menu preview
+  (local until the house kit's prototype bar arrives).
 
 ---
 
