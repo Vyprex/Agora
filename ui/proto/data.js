@@ -1085,14 +1085,17 @@ function initialState() {
     return {
         ui: {
             route: 'sessions',
-            layoutVariant: 'split', // 'split' (Variant A) | 'list' (Variant B)
             protoScenario: 'full',  // 'full' | 'empty' | 'all-refused' | 'error'
-            activeSessionId: 's-auth-refactor',
-            listOpenSessionId: null, // used in Variant B when drilling into a session
+            protoBarCollapsed: false,
+            drawerOpen: true,
+            endedGroupOpen: false,
+            activePaneId: 'pane-1',
+            maximizedPaneId: null,
+            layout: { type: 'pane', id: 'pane-1', sessionId: 's-auth-refactor' },
+            poppedOutIds: [],
             defaultVerbosity: 'standard',
             sessionSearch: '',
             sessionCliFilter: 'all',
-            sessionStateFilter: 'all',
         },
         clis,
         accounts,

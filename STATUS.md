@@ -2,31 +2,40 @@
 
 ## Now
 
-**Round:** Part 1 — The concept (in flight; Screen 1 built and browser-verified).
+**Round:** Part 1 — The concept (in flight; Screen 1 redesigned, built and browser-verified).
 **Build:** none yet (part 2); no Playwright suite yet (Playwright not installed in repo or
-`house-style`; headless Chrome CDP verified Screen 1 — 0 errors, 12 assertions green).
-**Done this session:** Agreed Part 1 plan and 4 taste decisions (narrow rail with Sessions /
-Accounts / Usage + Bell & Settings at foot; Sessions Variant A Split vs Variant B List→View side
-by side; 3 verbosity levels Quiet / Standard / Full; tray menu items). Built prototype foundation
-(`ui/index.html`, `ui/app.js`, `ui/agora.css`, `ui/data.js`, `ui/format.js`, `ui/shell.js`,
-`ui/proto/data.js`, `ui/proto/bar.js`) and Screen 1 (`ui/screens/sessions.js`). Ran
-`closing-layout.mjs` (pass) and headless Chrome CDP check on `ui/index.html` (all checks green).
-**In flight:** Screen 1 awaiting owner's look in desktop browser; Screens 2–5 not built yet.
-**Left on disk:** none (verification ran from scratch dir outside repo; all prototype files in git).
-**Exact next step:** Owner inspects Screen 1 (`node ui/house-kit/tools/serve.mjs 0`, `/index.html`)
-and chooses Variant A vs Variant B (plus any tweaks); then remove unchosen variant, record Screen 1
-in § Done, and build Screen 2 (Start dialog & Switch dialog).
+`house-style`; `closing-layout.mjs` clean and headless Chrome CDP verified Screen 1 — 0 errors,
+13/13 assertions green, single & split screenshots visually audited).
+**Done this session:** Researched multi-agent and tiling workspace patterns (VS Code / Dockview,
+Cursor / Claude Desktop / Zed, Tauri v2 multi-window) and agreed redesigned structure with the
+owner: centered narrow rail (Overview / Sessions / Statistics + Settings alone at foot; Bell
+removed), snapped tiling workspace (drag to Left/Right/Top/Bottom edges to split up to 4 panes,
+Center to replace/swap, clamped draggable dividers, maximize/restore, hide pane without stopping
+session), collapsible compact Sessions drawer (`Ctrl+B`), standalone synced pop-out windows
+(`ui/popout.html`, `ui/popout.js`), and decluttered 44 px pane bar with progressive-disclosure
+account/quota and options popovers plus composer-footer controls (`ui/session-view.js`,
+`ui/workspace.js`, `ui/screens/sessions.js`, `ui/shell.js`, `ui/agora.css`, `ui/proto/bar.js`).
+**In flight:** Screen 1 awaiting owner's review in desktop browser; Screens 2–5 not built yet.
+**Left on disk:** none (verification scripts and screenshots kept in scratch outside repo; all
+prototype files committed in git).
+**Exact next step:** Owner inspects rebuilt Screen 1 (`node ui/house-kit/tools/serve.mjs 0`,
+`/index.html`) — centered rail, Sessions drawer collapse/drag-split, divider resize, maximize,
+pop-out window, and calm Session view. Once agreed (plus any tweaks), record Screen 1 in § Done
+and build Screen 2 (Start dialog & Switch dialog).
 **Not yet confirmed by the owner:**
-1. Screen 1 — Sessions & Session view (Variant A Split vs Variant B List→View), Bell panel, Tray
-   menu preview, verbosity levels (Quiet / Standard / Full).
-**Waiting on the owner:** Screen 1 review & variant choice.
+1. Redesigned Screen 1 — centered rail (Overview / Sessions / Statistics + Settings), snapped
+   tiling workspace, collapsible Sessions drawer, pop-out windows, calm Session view & popovers,
+   and Tray preview.
+**Waiting on the owner:** Screen 1 review in the desktop browser (and `/clear` + `go` handover).
 **Part 1 in `agy`:** Playwright reach check (Chrome & WebView2 debugging port) is provisional until
 a Claude session in `house-style` reruns it; Playwright is not installed locally yet, so no suite
 is built on it.
-**Turned-down alternatives (agreed):** 4-place rail (Rules separate from Accounts), 2- or 4-level
-verbosity, minimal tray menu, building all 5 screens before first review.
-**Open questions** (numbered as § Next cites them; 1 settled in manifest; places, verbosity, tray
-menu settled above, session layout awaiting Variant A/B pick):
+**Turned-down alternatives (agreed):** Bell in the rail (removed per owner), Variant A/B fixed
+split vs table layouts, tabs stacked inside each split pane (center drop swaps/replaces instead),
+free-floating overlapping windows inside the canvas (snapped tiling grid instead), 3-row header
+with inline limit strips and permanently exposed verbosity/automation controls.
+**Open questions** (numbered as § Next cites them; 1 settled in manifest; rail places, Bell
+removal, tiling model and verbosity placement settled above):
 
 2. **Near-limit mark**: whether & when marked (Claude `allowed_warning`; `agy` fraction). (part 5)
 3. **Profile own vs linked entries** (junctions, hard links vs symlinks/dev mode; `installation_id`,
@@ -138,10 +147,17 @@ tool input/output, raw unknown CLI events and edit diffs (`ui/screens/sessions.j
 part formats monospace output or diff lines; using kit-tokenized `<pre>` blocks meanwhile (joins
 Novara's waiting code field).
 
-**For the house interface:** Prototype bar outside the app (layout variant switcher, screen state
-switcher and out-of-window previews), on every concept screen (`ui/proto/bar.js`), because every
-house-interface prototype switches variants and states before the owner agrees each screen; using a
-local bar built from `hk-segmented` and `hk-button` meanwhile.
+**For the house interface:** Prototype bar outside the app (screen state switcher and out-of-window
+previews, collapsible out of the way), on every concept screen (`ui/proto/bar.js`), because every
+house-interface prototype switches states before the owner agrees each screen; using a slim
+collapsible local bar built from `hk-segmented` and `hk-button` meanwhile.
+
+**For the house interface:** Lucide icons for overview/dashboard (`layout-dashboard`), statistics
+(`bar-chart-2`), maximize/restore pane (`maximize-2` / `minimize-2`), and sidebar drawer toggle
+(`panel-left`), on the centered rail and Sessions workspace (`ui/shell.js`, `ui/screens/sessions.js`,
+`ui/session-view.js`), because the current H7 icon set lacks dashboard, chart and pane-window
+meanings; using the closest existing kit icons (`patterns`, `highest-first`, `view-covers`,
+`layers`) meanwhile.
 
 ### Part 2 — The core, the Claude adapter and the stand-ins
 

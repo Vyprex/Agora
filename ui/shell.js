@@ -1,53 +1,40 @@
-// Narrow-rail desktop shell (INTERFACE.md, On the desktop: 80 px rail, three places at top,
-// Bell with count and Settings with amber health mark at foot).
+// Narrow centered-rail desktop shell (INTERFACE.md, On the desktop: 80 px rail, three centered
+// places — Overview, Sessions, Statistics — and Settings at the foot with an amber health mark).
 
 import { iconSvg } from './house-kit/icons.js';
-import { close, closeDialog, openDialog, say } from './house-kit/layers.js';
-import { collectNeedsAttention, esc, fmtAgo } from './format.js';
+import { closeDialog, openDialog, say } from './house-kit/layers.js';
 
 export function renderShell(appEl, store, actions, renderMain) {
     const state = store.get();
-    const needs = collectNeedsAttention(state);
     const hasHealthWarn = state.ui.protoScenario !== 'empty' && state.healthChecks.some(h => h.status === 'warn');
     const route = state.ui.route;
 
     appEl.innerHTML = `
-        <nav class="hk-rail" aria-label="Main places">
+        <nav class="hk-rail hk-middle" aria-label="Main places">
             <div class="hk-rail-places">
+                <a class="hk-place" href="#overview" data-route="overview" ${route === 'overview' ? 'aria-current="page"' : ''}>
+                    ${iconSvg('patterns')}
+                    <span>Overview</span>
+                </a>
                 <a class="hk-place" href="#sessions" data-route="sessions" ${route === 'sessions' ? 'aria-current="page"' : ''}>
                     ${iconSvg('messages')}
                     <span>Sessions</span>
                 </a>
-                <a class="hk-place" href="#accounts" data-route="accounts" ${route === 'accounts' ? 'aria-current="page"' : ''}>
-                    ${iconSvg('library')}
-                    <span>Accounts</span>
-                </a>
-                <a class="hk-place" href="#usage" data-route="usage" ${route === 'usage' ? 'aria-current="page"' : ''}>
-                    ${iconSvg('content')}
-                    <span>Usage</span>
+                <a class="hk-place" href="#statistics" data-route="statistics" ${route === 'statistics' ? 'aria-current="page"' : ''}>
+                    ${iconSvg('highest-first')}
+                    <span>Statistics</span>
                 </a>
             </div>
             <div class="hk-rail-foot">
-                <button type="button" class="hk-place ag-rail-badge-host" data-menu="bell-panel" aria-label="Needs you${needs.length ? `, ${needs.length}` : ''}">
-                    <span class="ag-icon-wrap">
-                        ${iconSvg('needs-you')}
-                        <span class="hk-badge hk-on-icon" ${needs.length ? '' : 'hidden'}>${needs.length}</span>
-                    </span>
-                    <span>Bell</span>
-                </button>
-                <a class="hk-place ag-rail-badge-host" href="#settings" data-route="settings" ${route === 'settings' ? 'aria-current="page"' : ''}>
-                    <span class="ag-icon-wrap">
-                        ${iconSvg('settings')}
-                        ${hasHealthWarn ? '<span class="ag-health-dot" title="A health check needs attention"></span>' : ''}
-                    </span>
+                <a class="hk-place ag-rail-health-host" href="#settings" data-route="settings" ${route === 'settings' ? 'aria-current="page"' : ''}>
+                    ${iconSvg('settings')}
+                    ${hasHealthWarn ? '<span class="ag-health-dot" title="A health check needs attention"></span>' : ''}
                     <span>Settings</span>
                 </a>
             </div>
         </nav>
 
         <main class="ag-main" id="main-screen"></main>
-
-        <hk-popover id="bell-panel" class="hk-popover ag-bell-panel" label="Needs your attention"></hk-popover>
 
         <dialog class="hk-dialog" id="quit-dialog" aria-labelledby="quit-dialog-title">
             <div class="hk-dialog-body">
@@ -77,7 +64,6 @@ export function renderShell(appEl, store, actions, renderMain) {
         </dialog>
     `;
 
-    // Wire rail links with normal anchor semantics (middle-click opens a new tab; plain click navigates).
     for (const link of appEl.querySelectorAll('.hk-rail a[data-route]')) {
         link.addEventListener('click', e => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -85,9 +71,6 @@ export function renderShell(appEl, store, actions, renderMain) {
             actions.navigate(link.dataset.route);
         });
     }
-
-    const bellPanel = appEl.querySelector('#bell-panel');
-    drawBellPanel(bellPanel, store, actions);
 
     const quitConfirm = appEl.querySelector('#quit-confirm-btn');
     quitConfirm?.addEventListener('click', () => {
@@ -98,44 +81,6 @@ export function renderShell(appEl, store, actions, renderMain) {
 
     const mainEl = appEl.querySelector('#main-screen');
     renderMain(mainEl);
-}
-
-function drawBellPanel(panel, store, actions) {
-    const state = store.get();
-    const needs = collectNeedsAttention(state);
-    const now = Date.now();
-
-    const rowsHtml = needs.length
-        ? needs.map(item => `
-            <div class="ag-bell-row">
-                <div class="ag-bell-row-main">
-                    <span class="ag-bell-row-title">${esc(item.title)}</span>
-                    <span class="hk-note">${esc(item.detail)} · ${esc(fmtAgo(item.time, now))}</span>
-                </div>
-                <button type="button" class="hk-button small" data-bell-session="${esc(item.sessionId ?? '')}" data-bell-route="${esc(item.route ?? 'sessions')}">
-                    ${esc(item.actionLabel)}
-                </button>
-            </div>
-        `).join('')
-        : `<div class="hk-empty"><p class="hk-note">Nothing needs you right now.</p></div>`;
-
-    panel.innerHTML = `
-        <div class="ag-bell-head">
-            <h2 class="hk-heading">Needs you</h2>
-            <span class="hk-list-count">${needs.length}</span>
-        </div>
-        <div class="ag-bell-list hk-scroll">
-            ${rowsHtml}
-        </div>
-    `;
-
-    panel.onclick = e => {
-        const btn = e.target.closest('button[data-bell-route]');
-        if (!btn) return;
-        close(panel, 'pick');
-        if (btn.dataset.bellSession) actions.openSession(btn.dataset.bellSession);
-        else actions.navigate(btn.dataset.bellRoute);
-    };
 }
 
 export function openQuitDialog(appEl, store) {

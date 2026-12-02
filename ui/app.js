@@ -1,5 +1,5 @@
 // Agora UI entry point: boots the house kit, routes between places, wires the prototype bar
-// (when isPrototype is true), and ticks clock-anchored countdowns.
+// (when isPrototype is true), manages pop-out windows, and ticks clock-anchored countdowns.
 
 import './house-kit/controls.js';
 import './house-kit/layers.js';
@@ -12,7 +12,9 @@ import { say } from './house-kit/layers.js';
 import { createStore, isPrototype } from './data.js';
 import { renderProtoBar } from './proto/bar.js';
 import { openNextScreenNote, openQuitDialog, renderShell } from './shell.js';
-import { renderSessionsScreen, tickLiveCountdowns } from './screens/sessions.js';
+import { renderSessionsScreen } from './screens/sessions.js';
+import { tickLiveCountdowns } from './session-view.js';
+import { focusOrOpenSession, listPanes, removeSessionFromLayout } from './workspace.js';
 
 themeStore('agora');
 motionStore('agora');
@@ -21,8 +23,9 @@ startPlaces('agora');
 const store = createStore();
 const appEl = document.getElementById('app');
 const protoHost = document.getElementById('proto-bar-host');
+const popoutWindows = new Map();
 
-const validRoutes = new Set(['sessions', 'accounts', 'usage', 'settings']);
+const validRoutes = new Set(['overview', 'sessions', 'statistics', 'settings']);
 function routeFromHash() {
     const r = location.hash.replace(/^#/, '').split('/')[0];
     return validRoutes.has(r) ? r : 'sessions';
@@ -34,18 +37,63 @@ const actions = {
         stepTo(`#${route}`);
         store.update(s => {
             s.ui.route = route;
-            if (route === 'sessions' && s.ui.layoutVariant === 'list') s.ui.listOpenSessionId = null;
         });
         settle(0);
     },
     openSession(sessionId) {
+        const existingWin = popoutWindows.get(sessionId);
+        if (existingWin && !existingWin.closed) {
+            existingWin.focus();
+            return;
+        }
         stepTo('#sessions');
         store.update(s => {
             s.ui.route = 'sessions';
-            s.ui.activeSessionId = sessionId;
-            if (s.ui.layoutVariant === 'list') s.ui.listOpenSessionId = sessionId;
+            s.ui.maximizedPaneId = null;
+            const res = focusOrOpenSession(s.ui.layout, s.ui.activePaneId, sessionId);
+            s.ui.layout = res.layout;
+            s.ui.activePaneId = res.activePaneId;
         });
         settle(0);
+    },
+    popOutSession(sessionId) {
+        const existing = popoutWindows.get(sessionId);
+        if (existing && !existing.closed) {
+            existing.focus();
+            return;
+        }
+        const features = 'width=760,height=840,menubar=no,toolbar=no,location=no,status=no,resizable=yes';
+        const win = window.open(`./popout.html?session=${encodeURIComponent(sessionId)}`, `agora-popout-${sessionId}`, features);
+        if (!win) {
+            say('Popup blocked by browser — allow popups for localhost to test pop-out windows');
+            return;
+        }
+        popoutWindows.set(sessionId, win);
+        store.update(s => {
+            if (!s.ui.poppedOutIds.includes(sessionId)) s.ui.poppedOutIds.push(sessionId);
+            s.ui.layout = removeSessionFromLayout(s.ui.layout, sessionId);
+            const panes = listPanes(s.ui.layout);
+            s.ui.activePaneId = panes[0]?.id ?? null;
+            if (s.ui.maximizedPaneId && !panes.some(p => p.id === s.ui.maximizedPaneId)) {
+                s.ui.maximizedPaneId = null;
+            }
+        });
+        say('Session popped out into its own window');
+    },
+    dockBackSession(sessionId) {
+        const win = popoutWindows.get(sessionId);
+        popoutWindows.delete(sessionId);
+        if (win && !win.closed) {
+            try { win.close(); } catch { /* ignore */ }
+        }
+        store.update(s => {
+            s.ui.poppedOutIds = s.ui.poppedOutIds.filter(id => id !== sessionId);
+            const res = focusOrOpenSession(s.ui.layout, s.ui.activePaneId, sessionId);
+            s.ui.layout = res.layout;
+            s.ui.activePaneId = res.activePaneId;
+        });
+        window.focus();
+        say('Session docked back into workspace');
     },
     switchSession(sessionId, toAccountId, sendContinue) {
         const prevState = store.get();
@@ -133,6 +181,18 @@ const actions = {
     },
 };
 
+// Same-origin bridge for prototype pop-out windows.
+window.__agoraPopoutBridge = {
+    store,
+    actions,
+    notifyPopoutClosed(sessionId) {
+        popoutWindows.delete(sessionId);
+        store.update(s => {
+            s.ui.poppedOutIds = s.ui.poppedOutIds.filter(id => id !== sessionId);
+        });
+    },
+};
+
 function renderPlaceholderScreen(mainEl, title, summary) {
     mainEl.innerHTML = `
         <section class="ag-page">
@@ -156,48 +216,51 @@ function render() {
         const route = store.get().ui.route;
         if (route === 'sessions') {
             renderSessionsScreen(mainEl, store, actions);
-        } else if (route === 'accounts') {
-            renderPlaceholderScreen(mainEl, 'Accounts, rules & identities', 'Planned for Screen 3 of Part 1: account limit figures & pace, CLI sign-in flow, default accounts, folder rules, identities to assign, and the status-line step.');
-        } else if (route === 'usage') {
-            renderPlaceholderScreen(mainEl, 'Usage', 'Planned for Screen 4 of Part 1: a year of usage across 3 PCs by account, CLI, model, folder and session, cache share, API cost vs subscription price, and each session\'s detail page.');
-        } else if (route === 'settings') {
-            renderPlaceholderScreen(mainEl, 'Settings & Health', 'Planned for Screen 5 of Part 1: Health checks at top, refresh intervals, switching & automations, notification toggles, sharing between PCs, and themes & animations.');
+        } else if (route === 'overview') {
+            renderPlaceholderScreen(mainEl, 'Overview', 'Planned for Screen 3 of Part 1: accounts and live limit windows side by side, what needs attention, active sessions glance, folder rules & defaults, and unassigned outside sessions.');
+        } else if (route === 'statistics') {
+            renderPlaceholderScreen(mainEl, 'Statistics', 'Planned for Screen 4 of Part 1: historical usage, cache savings, per-account / per-CLI / per-PC breakdowns, and past session archive.');
+        } else {
+            renderPlaceholderScreen(mainEl, 'Settings', 'Planned for Screen 5 of Part 1: themes & animations, automations & countdowns, notifications, health checks, status-line setup, and sync.');
         }
     });
 }
 
-store.update(s => { s.ui.route = routeFromHash(); });
 store.subscribe(render);
-render();
-settle(placeOfStep());
 
-addEventListener('popstate', () => {
+// Sync initial route from URL hash and listen to Back/Forward.
+store.update(s => { s.ui.route = routeFromHash(); });
+
+window.addEventListener('popstate', () => {
     const next = routeFromHash();
-    if (store.get().ui.route !== next) {
-        store.update(s => { s.ui.route = next; });
-    }
-    settle(placeOfStep());
+    store.update(s => { s.ui.route = next; });
+    const saved = placeOfStep();
+    settle(saved ?? 0);
 });
 
-// Clock-anchored countdown ticker (runs only in prototype mode to demonstrate live countdowns).
-if (isPrototype) {
-    setInterval(() => {
-        const state = store.get();
-        const now = Date.now();
-        let expired = false;
-        for (const cd of state.countdowns) {
-            if (cd.active && cd.endsAt <= now) expired = true;
+// Keyboard shortcut: Ctrl+B toggles the Sessions drawer when on Sessions.
+window.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        if (store.get().ui.route !== 'sessions') return;
+        e.preventDefault();
+        store.update(s => { s.ui.drawerOpen = !s.ui.drawerOpen; });
+    }
+});
+
+// Live 1-second ticker for clock-anchored countdowns and auto-switch completions.
+setInterval(() => {
+    const state = store.get();
+    const now = Date.now();
+    let expiredCd = null;
+    for (const cd of state.countdowns) {
+        if (cd.active && cd.endsAt <= now) {
+            expiredCd = cd;
+            break;
         }
-        if (expired) {
-            store.update(s => {
-                for (const cd of s.countdowns) {
-                    if (cd.active && cd.endsAt <= now) {
-                        cd.endsAt = now + cd.durationMs;
-                    }
-                }
-            });
-            return;
-        }
-        tickLiveCountdowns(appEl, state);
-    }, 1000);
-}
+    }
+    if (expiredCd) {
+        actions.switchAll(expiredCd.fromAccountId, expiredCd.toAccountId);
+        return;
+    }
+    tickLiveCountdowns(appEl, store);
+}, 1000);
