@@ -1,7 +1,6 @@
 // Prototype bar outside the app (manifest: The interface; gated by isPrototype).
 // Slim and collapsible so the real workspace silhouette can be judged cleanly, while keeping
-// Screen 1 variant comparison (sidebar toggle placement & drop preview style), scenario switching,
-// accounts-only tray preview, and reset one click away.
+// scenario switching, accounts-only tray preview, and reset one click away.
 
 import { iconSvg } from '../house-kit/icons.js';
 import { close, say } from '../house-kit/layers.js';
@@ -31,23 +30,6 @@ export function renderProtoBar(host, store, actions) {
             <span class="ag-proto-tag">Prototype · Part 1</span>
 
             <div class="ag-proto-group">
-                <span class="ag-proto-label">Toggle</span>
-                <hk-segmented class="hk-segmented hk-own-widths" id="proto-toggle-variant" value="${esc(state.ui.toggleVariant)}">
-                    <button type="button" data-value="after-nav">After nav</button>
-                    <button type="button" data-value="edge-tab">Edge tab</button>
-                    <button type="button" data-value="pane-corner">Pane corner</button>
-                </hk-segmented>
-            </div>
-
-            <div class="ag-proto-group">
-                <span class="ag-proto-label">Drop</span>
-                <hk-segmented class="hk-segmented hk-own-widths" id="proto-drop-variant" value="${esc(state.ui.dropVariant)}">
-                    <button type="button" data-value="grid-2x2">2×2 grid</button>
-                    <button type="button" data-value="snap-bar">Snap bar</button>
-                </hk-segmented>
-            </div>
-
-            <div class="ag-proto-group">
                 <span class="ag-proto-label">State</span>
                 <hk-segmented class="hk-segmented hk-own-widths" id="proto-scenario" value="${esc(state.ui.protoScenario)}">
                     <button type="button" data-value="full">Full (12)</button>
@@ -74,27 +56,12 @@ export function renderProtoBar(host, store, actions) {
         <hk-popover id="proto-tray-popover" class="hk-popover ag-tray-popover" label="Windows tray menu preview"></hk-popover>
     `;
 
-    host.querySelector('#proto-toggle-variant')?.addEventListener('change', e => {
-        store.update(s => { s.ui.toggleVariant = e.detail.value; });
-    });
-
-    host.querySelector('#proto-drop-variant')?.addEventListener('change', e => {
-        store.update(s => { s.ui.dropVariant = e.detail.value; });
-    });
-
     host.querySelector('#proto-scenario')?.addEventListener('change', e => {
         applyScenario(store, e.detail.value);
     });
 
     host.querySelector('#proto-reset-btn')?.addEventListener('click', () => {
-        const cur = store.get().ui;
-        const keepToggle = cur.toggleVariant;
-        const keepDrop = cur.dropVariant;
         store.reset();
-        store.update(s => {
-            s.ui.toggleVariant = keepToggle;
-            s.ui.dropVariant = keepDrop;
-        });
         say('Prototype data reset');
     });
 
@@ -110,13 +77,8 @@ export function renderProtoBar(host, store, actions) {
 }
 
 function applyScenario(store, scenario) {
-    const cur = store.get().ui;
-    const keepToggle = cur.toggleVariant;
-    const keepDrop = cur.dropVariant;
     store.reset();
     store.update(s => {
-        s.ui.toggleVariant = keepToggle;
-        s.ui.dropVariant = keepDrop;
         s.ui.protoScenario = scenario;
         if (scenario === 'all-refused') {
             for (const acc of s.accounts) {
@@ -135,7 +97,6 @@ function applyScenario(store, scenario) {
                 target.limitReason = 'Every Claude Code account is refused — earliest reset in 1 h 36 m';
             }
             s.ui.layout = { type: 'pane', id: 'pane-1', sessionId: 's-sync-engine' };
-            s.ui.activePaneId = 'pane-1';
         } else if (scenario === 'error') {
             const work = s.accounts.find(a => a.id === 'acc-claude-work');
             if (work) work.state = 'signed-out';
@@ -146,7 +107,6 @@ function applyScenario(store, scenario) {
                 sync.signedOutError = 'Claude Code reported no active login on Work. Sign in again through the CLI.';
             }
             s.ui.layout = { type: 'pane', id: 'pane-1', sessionId: 's-sync-engine' };
-            s.ui.activePaneId = 'pane-1';
         }
     });
 }

@@ -14,8 +14,8 @@ import { createStore, isPrototype } from './data.js';
 import { renderProtoBar } from './proto/bar.js';
 import { openNextScreenNote, openQuickJump, openQuitDialog, renderShell, syncShellHeader } from './shell.js';
 import { renderSessionsScreen } from './screens/sessions.js';
-import { openSessionFind, tickLiveCountdowns } from './session-view.js';
-import { clickSessionInList, findPaneById, focusOrOpenSession, listOccupiedPanes, listPanes, removeSessionFromLayout } from './workspace.js';
+import { openSessionFind, pruneFindHighlights, tickLiveCountdowns } from './session-view.js';
+import { clickSessionInList, findPaneById, listOccupiedPanes, listPanes, openSessionInLayout, removeSessionFromLayout } from './workspace.js';
 
 themeStore('agora');
 motionStore('agora');
@@ -25,6 +25,7 @@ const store = createStore();
 const appEl = document.getElementById('app');
 const protoHost = document.getElementById('proto-bar-host');
 const popoutWindows = new Map();
+let lastInteractedPaneId = null;
 
 const validRoutes = new Set(['overview', 'sessions', 'statistics', 'settings']);
 function routeFromHash() {
@@ -54,9 +55,8 @@ const actions = {
             store.update(() => {});
         }
     },
-    unfocusPane() {
-        if (store.get().ui.activePaneId === null) return;
-        store.update(s => { s.ui.activePaneId = null; });
+    notePaneInteraction(paneId) {
+        lastInteractedPaneId = paneId;
     },
     clickSession(sessionId) {
         const existingWin = popoutWindows.get(sessionId);
@@ -69,13 +69,15 @@ const actions = {
         store.update(s => {
             s.ui.route = 'sessions';
             s.ui.maximizedPaneId = null;
-            const res = clickSessionInList(s.ui.layout, s.ui.activePaneId, sessionId);
+            const res = clickSessionInList(s.ui.layout, sessionId);
             s.ui.layout = res.layout;
-            s.ui.activePaneId = res.activePaneId;
+            if (res.paneId) lastInteractedPaneId = res.paneId;
             actionTaken = res.action;
         });
         if (actionTaken === 'hidden') {
             say('Session hidden — still running in the Sessions list');
+        } else if (actionTaken === 'full') {
+            say('Workspace is full (4 panes) — drag onto a pane to replace it, or hide one first');
         }
         settle(0);
     },
@@ -86,13 +88,18 @@ const actions = {
             return;
         }
         stepTo('#sessions');
+        let actionTaken = null;
         store.update(s => {
             s.ui.route = 'sessions';
             s.ui.maximizedPaneId = null;
-            const res = focusOrOpenSession(s.ui.layout, s.ui.activePaneId, sessionId);
+            const res = openSessionInLayout(s.ui.layout, sessionId);
             s.ui.layout = res.layout;
-            s.ui.activePaneId = res.activePaneId;
+            if (res.paneId) lastInteractedPaneId = res.paneId;
+            actionTaken = res.action;
         });
+        if (actionTaken === 'full') {
+            say('Workspace is full (4 panes) — drag onto a pane to replace it, or hide one first');
+        }
         settle(0);
     },
     popOutSession(sessionId) {
@@ -112,7 +119,6 @@ const actions = {
             if (!s.ui.poppedOutIds.includes(sessionId)) s.ui.poppedOutIds.push(sessionId);
             s.ui.layout = removeSessionFromLayout(s.ui.layout, sessionId);
             const panes = listPanes(s.ui.layout);
-            s.ui.activePaneId = null;
             if (s.ui.maximizedPaneId && !panes.some(p => p.id === s.ui.maximizedPaneId)) {
                 s.ui.maximizedPaneId = null;
             }
@@ -125,14 +131,18 @@ const actions = {
         if (win && !win.closed) {
             try { win.close(); } catch { /* ignore */ }
         }
+        let actionTaken = null;
         store.update(s => {
             s.ui.poppedOutIds = s.ui.poppedOutIds.filter(id => id !== sessionId);
-            const res = focusOrOpenSession(s.ui.layout, s.ui.activePaneId, sessionId);
+            const res = openSessionInLayout(s.ui.layout, sessionId);
             s.ui.layout = res.layout;
-            s.ui.activePaneId = res.activePaneId;
+            if (res.paneId) lastInteractedPaneId = res.paneId;
+            actionTaken = res.action;
         });
         window.focus();
-        say('Session docked back into workspace');
+        say(actionTaken === 'full'
+            ? 'Session returned to the Sessions list (workspace already has 4 panes)'
+            : 'Session docked back into workspace');
     },
     switchSession(sessionId, toAccountId, sendContinue) {
         const prevState = store.get();
@@ -263,6 +273,7 @@ function render() {
             renderPlaceholderScreen(mainEl, 'Settings', 'Planned for Screen 5 of Part 1: themes & animations, automations & countdowns, notifications, health checks, status-line setup, and sync.');
         }
     });
+    pruneFindHighlights(document);
 }
 
 store.subscribe(render);
@@ -288,8 +299,13 @@ window.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
         const st = store.get();
         if (st.ui.route !== 'sessions' || st.ui.protoScenario === 'empty' || topLayer()) return;
-        const active = st.ui.activePaneId ? findPaneById(st.ui.layout, st.ui.activePaneId) : null;
-        const target = (active && active.sessionId) ? active : listOccupiedPanes(st.ui.layout)[0];
+        const maxPane = st.ui.maximizedPaneId ? findPaneById(st.ui.layout, st.ui.maximizedPaneId) : null;
+        const lastPane = lastInteractedPaneId ? findPaneById(st.ui.layout, lastInteractedPaneId) : null;
+        const target = (maxPane && maxPane.sessionId)
+            ? maxPane
+            : (lastPane && lastPane.sessionId)
+                ? lastPane
+                : listOccupiedPanes(st.ui.layout)[0];
         if (!target) return;
         e.preventDefault();
         openSessionFind(appEl, target.id);

@@ -1,26 +1,22 @@
 // Screen 1: Sessions workspace — smooth-sliding collapsible sessions drawer + strict 2x2 (/4)
-// snapped tiling canvas (empty slots that keep sibling panes steady on close, two prototype drop
-// preview variants: clean 2x2 hairline blueprint & Windows 11-style top-center Snap Layout bar,
-// three prototype sidebar toggle placements, clamped dividers, optional focus, and pop-outs).
+// snapped tiling canvas (empty slots that keep sibling panes steady on close, clean 2x2 hairline
+// blueprint drop preview, clamped draggable dividers, maximize/restore, and pop-outs).
 
 import { iconSvg } from '../house-kit/icons.js';
 import { say } from '../house-kit/layers.js';
-import { collectNeedsAttention, esc, fmtRemaining, stateTone } from '../format.js';
-import { sidebarToggleIcon } from '../shell.js';
+import { esc, fmtRemaining, stateTone } from '../format.js';
 import { renderSessionView } from '../session-view.js';
 import {
     allowedSplitZones,
     canvasZoneForPoint,
     clampRatio,
     clearPaneSession,
-    countOccupiedPanes,
     countPanes,
     dropSessionOnPane,
     findPaneById,
     findPaneBySession,
     listOccupiedPanes,
     placeSessionInCanvasZone,
-    placeSessionInSnapTemplate,
     pruneIfAllEmpty,
     removePane,
     setSplitRatio,
@@ -41,55 +37,6 @@ const CANVAS_ZONE_LABELS = {
     'bottom': 'Bottom half',
     'bottom-right': 'Bottom-right',
 };
-
-const SNAP_TEMPLATES = [
-    {
-        id: 'full',
-        label: 'Full screen',
-        slots: [{ key: 'full', area: '1 / 1 / 3 / 3', label: 'Full screen' }],
-    },
-    {
-        id: 'cols-2',
-        label: 'Left & right halves',
-        slots: [
-            { key: 'left', area: '1 / 1 / 3 / 2', label: 'Left half' },
-            { key: 'right', area: '1 / 2 / 3 / 3', label: 'Right half' },
-        ],
-    },
-    {
-        id: 'rows-2',
-        label: 'Top & bottom halves',
-        slots: [
-            { key: 'top', area: '1 / 1 / 2 / 3', label: 'Top half' },
-            { key: 'bottom', area: '2 / 1 / 3 / 3', label: 'Bottom half' },
-        ],
-    },
-    {
-        id: 'left-two-right',
-        label: 'Left half & two right corners',
-        slots: [
-            { key: 'left', area: '1 / 1 / 3 / 2', label: 'Left half' },
-            { key: 'top-right', area: '1 / 2 / 2 / 3', label: 'Top-right' },
-            { key: 'bottom-right', area: '2 / 2 / 3 / 3', label: 'Bottom-right' },
-        ],
-    },
-    {
-        id: 'grid-2x2',
-        label: 'Four corners (2×2)',
-        slots: [
-            { key: 'top-left', area: '1 / 1 / 2 / 2', label: 'Top-left' },
-            { key: 'top-right', area: '1 / 2 / 2 / 3', label: 'Top-right' },
-            { key: 'bottom-left', area: '2 / 1 / 3 / 2', label: 'Bottom-left' },
-            { key: 'bottom-right', area: '2 / 2 / 3 / 3', label: 'Bottom-right' },
-        ],
-    },
-];
-
-function findTopLeftPaneId(node) {
-    let cur = node;
-    while (cur && cur.type === 'split') cur = cur.a;
-    return cur?.id ?? null;
-}
 
 function startSessionDrag(state, sessionId, fromPaneId) {
     const occupied = listOccupiedPanes(state.ui.layout);
@@ -133,105 +80,28 @@ export function renderSessionsScreen(container, store, actions) {
     }
 
     const drawerOpen = state.ui.drawerOpen;
-    const toggleVariant = state.ui.toggleVariant || 'after-nav';
-    const dropVariant = state.ui.dropVariant || 'grid-2x2';
     const tiledIds = tiledSessionIds(state.ui.layout);
     const poppedIds = new Set(state.ui.poppedOutIds);
-    const occupiedCount = countOccupiedPanes(state.ui.layout);
     const slotCount = countPanes(state.ui.layout);
-    const needsCount = collectNeedsAttention(state).length;
-    const toggleLabel = drawerOpen ? 'Hide sessions list (Ctrl+B)' : 'Show sessions list (Ctrl+B)';
-
-    const cornerToggleHtml = toggleVariant === 'pane-corner' ? `
-        <button
-            type="button"
-            class="hk-icon-button small ag-corner-toggle"
-            data-ws-drawer-toggle
-            aria-label="${esc(toggleLabel)}"
-            aria-pressed="${drawerOpen}"
-            title="${esc(toggleLabel)}"
-        >
-            ${sidebarToggleIcon()}
-            <span class="ag-toggle-dot ${!drawerOpen && needsCount > 0 ? 'is-shown' : ''}" aria-hidden="true"></span>
-        </button>
-    ` : '';
-
-    const edgeTabHtml = toggleVariant === 'edge-tab' ? `
-        <button
-            type="button"
-            class="ag-edge-tab"
-            data-ws-drawer-toggle
-            aria-label="Show sessions list (Ctrl+B)"
-            aria-pressed="${drawerOpen}"
-            title="Show sessions list (Ctrl+B)"
-        >
-            ${iconSvg('opens-screen')}
-            <span class="ag-toggle-dot ${!drawerOpen && needsCount > 0 ? 'is-shown' : ''}" aria-hidden="true"></span>
-        </button>
-    ` : '';
-
-    const snapBarHtml = dropVariant === 'snap-bar' ? `
-        <div class="ag-snap-bar-host" id="ag-snap-bar-host" aria-hidden="true">
-            <div class="ag-snap-bar" role="group" aria-label="Snap layouts">
-                ${SNAP_TEMPLATES.map(tpl => `
-                    <div class="ag-snap-tpl" title="${esc(tpl.label)}">
-                        ${tpl.slots.map(sl => `
-                            <div
-                                class="ag-snap-tpl-slot"
-                                style="grid-area: ${sl.area}"
-                                data-snap-template="${tpl.id}"
-                                data-snap-slot="${sl.key}"
-                                data-snap-label="${esc(sl.label)}"
-                                title="${esc(sl.label)}"
-                            ></div>
-                        `).join('')}
-                    </div>
-                `).join('')}
-            </div>
-        </div>
-    ` : '';
-
-    const canvasDropLayerHtml = dropVariant === 'grid-2x2' ? `
-        <div class="ag-canvas-drop-layer" id="ag-canvas-drop-layer" aria-hidden="true">
-            <div class="ag-blueprint-2x2">
-                <span class="ag-bp-axis ag-bp-v"></span>
-                <span class="ag-bp-axis ag-bp-h"></span>
-                <span class="ag-bp-hint">Drop into full screen, a half, or any corner</span>
-            </div>
-            <div class="ag-canvas-footprint" id="ag-canvas-footprint">
-                <span class="ag-snap-label" id="ag-canvas-footprint-label"></span>
-            </div>
-        </div>
-    ` : `
-        <div class="ag-canvas-drop-layer is-snap-bar-mode" id="ag-canvas-drop-layer" aria-hidden="true">
-            <div class="ag-canvas-footprint" id="ag-canvas-footprint">
-                <span class="ag-snap-label" id="ag-canvas-footprint-label"></span>
-            </div>
-        </div>
-        <div class="ag-snap-bar-preview-layer" id="ag-snap-bar-preview-layer" aria-hidden="true">
-            <div class="ag-canvas-footprint" id="ag-snap-bar-footprint">
-                <span class="ag-snap-label" id="ag-snap-bar-footprint-label"></span>
-            </div>
-        </div>
-    `;
 
     container.innerHTML = `
-        <div
-            class="ag-sessions-workspace ${drawerOpen ? 'drawer-open' : 'drawer-closed'}"
-            data-panes="${occupiedCount > 1 ? 'multi' : 'single'}"
-            data-toggle-variant="${esc(toggleVariant)}"
-            data-drop-variant="${esc(dropVariant)}"
-        >
-            ${cornerToggleHtml}
+        <div class="ag-sessions-workspace ${drawerOpen ? 'drawer-open' : 'drawer-closed'}">
             <div class="ag-drawer-wrap">
-                ${renderDrawer(state, tiledIds, poppedIds, toggleVariant)}
+                ${renderDrawer(state, tiledIds, poppedIds)}
             </div>
 
             <section class="ag-canvas-wrap" aria-label="Session workspace">
-                ${edgeTabHtml}
                 <div class="ag-canvas" id="ag-canvas"></div>
-                ${canvasDropLayerHtml}
-                ${snapBarHtml}
+                <div class="ag-canvas-drop-layer" id="ag-canvas-drop-layer" aria-hidden="true">
+                    <div class="ag-blueprint-2x2">
+                        <span class="ag-bp-axis ag-bp-v"></span>
+                        <span class="ag-bp-axis ag-bp-h"></span>
+                        <span class="ag-bp-hint">Drop into full screen, a half, or any corner</span>
+                    </div>
+                    <div class="ag-canvas-footprint" id="ag-canvas-footprint">
+                        <span class="ag-snap-label" id="ag-canvas-footprint-label"></span>
+                    </div>
+                </div>
             </section>
         </div>
 
@@ -242,31 +112,16 @@ export function renderSessionsScreen(container, store, actions) {
         </hk-menu>
     `;
 
-    for (const btn of container.querySelectorAll('[data-ws-drawer-toggle]')) {
-        btn.addEventListener('click', () => actions.toggleDrawer());
-    }
-
     wireDrawerEvents(container, store, actions);
-    wireCanvasDropLayer(container, store, actions, dropVariant);
-    if (dropVariant === 'snap-bar') {
-        wireSnapBar(container, store, actions);
-    }
+    wireCanvasDropLayer(container, store, actions);
 
     const canvasEl = container.querySelector('#ag-canvas');
     renderWorkspaceCanvas(canvasEl, store, actions, slotCount);
 }
 
 function filteredSessions(state) {
-    const q = state.ui.sessionSearch.trim().toLowerCase();
     const cli = state.ui.sessionCliFilter;
-    return state.sessions.filter(s => {
-        if (cli !== 'all' && s.cli !== cli) return false;
-        if (q) {
-            const hay = `${s.title} ${s.repoLabel} ${s.folder} ${s.branch} ${s.model}`.toLowerCase();
-            if (!hay.includes(q)) return false;
-        }
-        return true;
-    });
+    return state.sessions.filter(s => cli === 'all' || s.cli === cli);
 }
 
 function shortAttentionTag(session, activeCountdowns, now) {
@@ -279,7 +134,7 @@ function shortAttentionTag(session, activeCountdowns, now) {
     return '';
 }
 
-function renderDrawer(state, tiledIds, poppedIds, toggleVariant) {
+function renderDrawer(state, tiledIds, poppedIds) {
     const accountsById = new Map(state.accounts.map(a => [a.id, a]));
     const activeCountdowns = new Map(state.countdowns.filter(c => c.active).map(c => [c.id, c]));
     const now = Date.now();
@@ -308,19 +163,6 @@ function renderDrawer(state, tiledIds, poppedIds, toggleVariant) {
                     <button type="button" class="hk-icon-button small" id="btn-new-session" title="New session" aria-label="New session">
                         ${iconSvg('add')}
                     </button>
-                    ${toggleVariant === 'edge-tab' ? `
-                        <button type="button" class="hk-icon-button small" data-ws-drawer-toggle title="Hide sessions list (Ctrl+B)" aria-label="Hide sessions list (Ctrl+B)" aria-pressed="true">
-                            ${sidebarToggleIcon()}
-                        </button>
-                    ` : ''}
-                </div>
-            </div>
-
-            <div class="ag-drawer-search">
-                <div class="hk-search small">
-                    ${iconSvg('search')}
-                    <input type="search" id="session-search" placeholder="Filter sessions…" value="${esc(state.ui.sessionSearch)}">
-                    <button type="button" class="hk-search-clear" id="session-search-clear" aria-label="Clear search">${iconSvg('close')}</button>
                 </div>
             </div>
 
@@ -366,19 +208,17 @@ function renderDrawerRow(session, state, accountsById, activeCountdowns, tiledId
     const tone = stateTone(session);
     const isTiled = tiledIds.has(session.id);
     const isPopped = poppedIds.has(session.id);
-    const activePane = state.ui.activePaneId ? findPaneById(state.ui.layout, state.ui.activePaneId) : null;
-    const isFocused = activePane?.sessionId === session.id;
     const tag = shortAttentionTag(session, activeCountdowns, now);
 
     return `
         <div
-            class="ag-drawer-row ${isTiled ? 'is-tiled' : ''} ${isFocused ? 'is-focused' : ''}"
+            class="ag-drawer-row ${isTiled ? 'is-tiled' : ''}"
             draggable="true"
             data-drag-session="${esc(session.id)}"
             data-open-session="${esc(session.id)}"
             role="button"
             tabindex="0"
-            title="${esc(session.title)} — click to open/focus or drag onto the canvas"
+            title="${esc(session.title)} — click to show/hide or drag onto the canvas"
         >
             <div class="ag-drawer-row-top">
                 <span class="ag-state-dot tone-${tone}" aria-hidden="true"></span>
@@ -397,29 +237,10 @@ function renderDrawerRow(session, state, accountsById, activeCountdowns, tiledId
 }
 
 function wireDrawerEvents(container, store, actions) {
-    const drawer = container.querySelector('.ag-drawer');
-    drawer?.addEventListener('click', e => {
-        if (e.target.closest('[data-open-session], button, input')) return;
-        actions.unfocusPane();
-    });
-
     container.querySelector('#btn-new-session')?.addEventListener('click', () => actions.openNewSessionStub());
 
     container.querySelector('#btn-toggle-ended')?.addEventListener('click', () => {
         store.update(s => { s.ui.endedGroupOpen = !s.ui.endedGroupOpen; });
-    });
-
-    const search = container.querySelector('#session-search');
-    search?.addEventListener('input', () => {
-        const val = search.value;
-        const pos = search.selectionStart;
-        store.update(s => { s.ui.sessionSearch = val; });
-        const next = document.getElementById('session-search');
-        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
-    });
-    container.querySelector('#session-search-clear')?.addEventListener('click', () => {
-        store.update(s => { s.ui.sessionSearch = ''; });
-        document.getElementById('session-search')?.focus();
     });
 
     container.querySelector('#drawer-cli-menu')?.addEventListener('change', e => {
@@ -453,9 +274,9 @@ function wireDrawerEvents(container, store, actions) {
     }
 }
 
-// --- Whole-canvas drop layer (2x2 hairline blueprint OR clean direct drop in Snap bar mode) -----
+// --- Whole-canvas drop layer (clean 2x2 hairline blueprint) ------------------------------------
 
-function wireCanvasDropLayer(container, store, actions, dropVariant) {
+function wireCanvasDropLayer(container, store, actions) {
     const layer = container.querySelector('#ag-canvas-drop-layer');
     const footprint = container.querySelector('#ag-canvas-footprint');
     const labelEl = container.querySelector('#ag-canvas-footprint-label');
@@ -476,9 +297,7 @@ function wireCanvasDropLayer(container, store, actions, dropVariant) {
         if (!activeDrag?.canvasMode) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
-        const zone = dropVariant === 'snap-bar'
-            ? 'full'
-            : canvasZoneForPoint(layer.getBoundingClientRect(), e.clientX, e.clientY);
+        const zone = canvasZoneForPoint(layer.getBoundingClientRect(), e.clientX, e.clientY);
         setActiveZone(zone);
     });
 
@@ -490,9 +309,7 @@ function wireCanvasDropLayer(container, store, actions, dropVariant) {
     layer.addEventListener('drop', e => {
         if (!activeDrag?.canvasMode) return;
         e.preventDefault();
-        const zone = footprint.dataset.zone || (dropVariant === 'snap-bar'
-            ? 'full'
-            : canvasZoneForPoint(layer.getBoundingClientRect(), e.clientX, e.clientY));
+        const zone = footprint.dataset.zone || canvasZoneForPoint(layer.getBoundingClientRect(), e.clientX, e.clientY);
         const sid = activeDrag.sessionId || e.dataTransfer.getData('text/plain');
         endSessionDrag(container);
         if (!sid) return;
@@ -504,69 +321,8 @@ function wireCanvasDropLayer(container, store, actions, dropVariant) {
             s.ui.maximizedPaneId = null;
             const res = placeSessionInCanvasZone(sid, zone);
             s.ui.layout = res.layout;
-            s.ui.activePaneId = res.activePaneId;
+            actions.notePaneInteraction(res.paneId);
         });
-    });
-}
-
-// --- Windows 11-style floating top-center Snap Layout bar ---------------------------------------
-
-function wireSnapBar(container, store, actions) {
-    const barHost = container.querySelector('#ag-snap-bar-host');
-    const previewLayer = container.querySelector('#ag-snap-bar-preview-layer');
-    const footprint = container.querySelector('#ag-snap-bar-footprint');
-    const labelEl = container.querySelector('#ag-snap-bar-footprint-label');
-    if (!barHost || !previewLayer || !footprint) return;
-
-    const clearPreview = () => {
-        delete footprint.dataset.zone;
-        previewLayer.classList.remove('is-showing');
-        for (const sl of barHost.querySelectorAll('.ag-snap-tpl-slot.is-over')) {
-            sl.classList.remove('is-over');
-        }
-    };
-
-    for (const slotEl of barHost.querySelectorAll('.ag-snap-tpl-slot')) {
-        slotEl.addEventListener('dragover', e => {
-            if (!activeDrag) return;
-            e.preventDefault();
-            e.stopPropagation();
-            e.dataTransfer.dropEffect = 'move';
-            for (const other of barHost.querySelectorAll('.ag-snap-tpl-slot.is-over')) {
-                if (other !== slotEl) other.classList.remove('is-over');
-            }
-            slotEl.classList.add('is-over');
-            const slotKey = slotEl.dataset.snapSlot;
-            footprint.dataset.zone = slotKey;
-            if (labelEl) labelEl.textContent = slotEl.dataset.snapLabel || CANVAS_ZONE_LABELS[slotKey] || 'Full screen';
-            previewLayer.classList.add('is-showing');
-        });
-
-        slotEl.addEventListener('drop', e => {
-            if (!activeDrag) return;
-            e.preventDefault();
-            e.stopPropagation();
-            const tpl = slotEl.dataset.snapTemplate;
-            const slotKey = slotEl.dataset.snapSlot;
-            const sid = activeDrag.sessionId || e.dataTransfer.getData('text/plain');
-            endSessionDrag(container);
-            if (!sid) return;
-
-            if (store.get().ui.poppedOutIds.includes(sid)) {
-                actions.dockBackSession(sid);
-            }
-            store.update(s => {
-                s.ui.maximizedPaneId = null;
-                const res = placeSessionInSnapTemplate(s.ui.layout, sid, tpl, slotKey);
-                s.ui.layout = res.layout;
-                s.ui.activePaneId = res.activePaneId;
-            });
-        });
-    }
-
-    barHost.addEventListener('dragleave', e => {
-        if (e.relatedTarget && barHost.contains(e.relatedTarget)) return;
-        clearPreview();
     });
 }
 
@@ -601,11 +357,9 @@ function renderWorkspaceCanvas(canvasEl, store, actions, slotCount) {
 
     canvasEl.innerHTML = '';
     const rootNode = maxPane ? maxPane : layout;
-    const topLeftPaneId = findTopLeftPaneId(rootNode);
     const dom = buildNodeElement(rootNode, store, actions, {
         slotCount,
         isMaximized: Boolean(maxPane),
-        topLeftPaneId,
     });
     canvasEl.appendChild(dom);
 }
@@ -654,7 +408,6 @@ function wireSplitter(divider, splitEl, node, store, actions) {
 
     divider.addEventListener('pointerdown', e => {
         e.preventDefault();
-        actions.unfocusPane();
         divider.setPointerCapture(e.pointerId);
         divider.classList.add('is-dragging');
         const rect = splitEl.getBoundingClientRect();
@@ -683,8 +436,7 @@ function wireSplitter(divider, splitEl, node, store, actions) {
 
 function buildEmptySlotElement(pane, store, actions, ctx) {
     const wrap = document.createElement('div');
-    const isTopLeft = pane.id === ctx.topLeftPaneId;
-    wrap.className = `ag-pane ag-empty-slot ${isTopLeft ? 'is-top-left' : ''}`;
+    wrap.className = 'ag-pane ag-empty-slot';
     wrap.dataset.paneId = pane.id;
 
     wrap.innerHTML = `
@@ -698,15 +450,9 @@ function buildEmptySlotElement(pane, store, actions, ctx) {
         <div class="ag-snap-overlay"><span class="ag-snap-label"></span></div>
     `;
 
-    wrap.addEventListener('click', e => {
-        if (e.target.closest('button')) return;
-        actions.unfocusPane();
-    });
-
     wrap.querySelector('.ag-empty-slot-close')?.addEventListener('click', () => {
         store.update(s => {
             s.ui.layout = pruneIfAllEmpty(removePane(s.ui.layout, pane.id));
-            if (s.ui.activePaneId === pane.id) s.ui.activePaneId = null;
         });
     });
 
@@ -717,12 +463,9 @@ function buildEmptySlotElement(pane, store, actions, ctx) {
 function buildPaneElement(pane, store, actions, ctx) {
     const state = store.get();
     const session = state.sessions.find(s => s.id === pane.sessionId) ?? state.sessions[0];
-    const isActive = state.ui.activePaneId === pane.id;
-    const isTopLeft = pane.id === ctx.topLeftPaneId;
-    const allowed = ctx.isMaximized ? [] : allowedSplitZones(state.ui.layout, pane.id);
 
     const wrap = document.createElement('div');
-    wrap.className = `ag-pane ${isActive ? 'is-active' : ''} ${isTopLeft ? 'is-top-left' : ''}`;
+    wrap.className = 'ag-pane';
     wrap.dataset.paneId = pane.id;
 
     const host = document.createElement('div');
@@ -737,44 +480,20 @@ function buildPaneElement(pane, store, actions, ctx) {
     if (session) {
         renderSessionView(host, session, store, actions, {
             paneId: pane.id,
-            isActive,
-            canSplitRight: allowed.includes('right'),
-            canSplitDown: allowed.includes('bottom'),
             paneCount: ctx.slotCount,
             isMaximized: ctx.isMaximized,
             isPopout: false,
-            onFocus: () => {
-                if (store.get().ui.activePaneId !== pane.id) {
-                    store.update(s => { s.ui.activePaneId = pane.id; });
-                }
-            },
+            onInteract: () => actions.notePaneInteraction(pane.id),
             onClosePane: () => {
                 store.update(s => {
                     s.ui.layout = clearPaneSession(s.ui.layout, pane.id);
                     if (s.ui.maximizedPaneId === pane.id) s.ui.maximizedPaneId = null;
-                    s.ui.activePaneId = null;
                 });
                 say('Pane cleared — session keeps running in the Sessions list');
             },
             onToggleMaximize: () => {
                 store.update(s => {
                     s.ui.maximizedPaneId = s.ui.maximizedPaneId === pane.id ? null : pane.id;
-                });
-            },
-            onSplit: dir => {
-                const st = store.get();
-                const tiled = tiledSessionIds(st.ui.layout);
-                const candidate = st.sessions.find(s => !tiled.has(s.id) && !st.ui.poppedOutIds.includes(s.id) && s.state !== 'ended')
-                    ?? st.sessions.find(s => !tiled.has(s.id));
-                if (!candidate) {
-                    say('No other session available to place in a split');
-                    return;
-                }
-                store.update(s => {
-                    s.ui.maximizedPaneId = null;
-                    const res = dropSessionOnPane(s.ui.layout, pane.id, candidate.id, dir);
-                    s.ui.layout = res.layout;
-                    s.ui.activePaneId = res.activePaneId;
                 });
             },
         });
@@ -856,7 +575,7 @@ function wirePaneDropTarget(wrap, pane, store, actions, ctx, isEmptySlot) {
             s.ui.maximizedPaneId = null;
             const res = dropSessionOnPane(s.ui.layout, pane.id, sid, zone);
             s.ui.layout = res.layout;
-            s.ui.activePaneId = res.activePaneId;
+            actions.notePaneInteraction(res.paneId);
             capped = res.capped;
         });
         if (capped) {
@@ -871,11 +590,5 @@ function clearDropHighlights(root) {
     }
     for (const el of root.querySelectorAll('.ag-canvas-drop-layer.has-active-zone')) {
         el.classList.remove('has-active-zone');
-    }
-    for (const el of root.querySelectorAll('.ag-snap-bar-preview-layer.is-showing')) {
-        el.classList.remove('is-showing');
-    }
-    for (const sl of root.querySelectorAll('.ag-snap-tpl-slot.is-over')) {
-        sl.classList.remove('is-over');
     }
 }

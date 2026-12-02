@@ -11,6 +11,7 @@ const expandedDiffs = new Set();
 const composerDrafts = new Map();
 const composerAttachments = new Map();
 const findStates = new Map(); // paneId -> { open, query, activeIndex }
+const findRangesByPane = new Map(); // paneId -> { doc, streamInner, allRanges, currentRange }
 
 function getFindState(paneId) {
     if (!findStates.has(paneId)) {
@@ -19,29 +20,68 @@ function getFindState(paneId) {
     return findStates.get(paneId);
 }
 
-/** Removes existing find marks inside `streamInner` and merges adjacent text nodes. */
-function clearFindMarks(streamInner) {
-    if (!streamInner) return;
-    const marks = streamInner.querySelectorAll('mark.ag-find-hit');
-    for (const m of marks) {
-        const parent = m.parentNode;
-        if (!parent) continue;
-        parent.replaceChild(document.createTextNode(m.textContent || ''), m);
-        parent.normalize();
+/** Rebuilds CSS Custom Highlights for `doc` from all currently connected panes (zero DOM mutations). */
+function syncFindHighlights(doc) {
+    const win = doc?.defaultView;
+    const registry = win?.CSS?.highlights;
+    const HighlightCtor = win?.Highlight;
+    if (!registry || !HighlightCtor) return;
+
+    const hitRanges = [];
+    const currentRanges = [];
+    for (const [id, entry] of findRangesByPane) {
+        if (!entry.streamInner?.isConnected) {
+            findRangesByPane.delete(id);
+            continue;
+        }
+        if (entry.doc !== doc) continue;
+        for (const r of entry.allRanges) {
+            if (r !== entry.currentRange) hitRanges.push(r);
+        }
+        if (entry.currentRange) currentRanges.push(entry.currentRange);
+    }
+
+    if (hitRanges.length) {
+        const hitHighlight = new HighlightCtor(...hitRanges);
+        hitHighlight.priority = 1;
+        registry.set('ag-find-hit', hitHighlight);
+    } else {
+        registry.delete('ag-find-hit');
+    }
+
+    if (currentRanges.length) {
+        const curHighlight = new HighlightCtor(...currentRanges);
+        curHighlight.priority = 2;
+        registry.set('ag-find-current', curHighlight);
+    } else {
+        registry.delete('ag-find-current');
     }
 }
 
-/** Highlights all case-insensitive occurrences of the current find query inside a pane's stream. */
+/** Removes highlights for any panes that were unmounted or navigated away from `doc`. */
+export function pruneFindHighlights(doc = document) {
+    syncFindHighlights(doc);
+}
+
+/** Clears CSS Custom Highlights belonging to a single pane. */
+function clearPaneFindHighlights(paneId, doc = document) {
+    findRangesByPane.delete(paneId);
+    syncFindHighlights(doc);
+}
+
+/** Highlights all case-insensitive occurrences of the current find query via CSS Custom Highlights. */
 function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
+    const doc = host.ownerDocument;
+    const streamEl = host.querySelector('[data-stream]');
     const streamInner = host.querySelector('.ag-stream-inner');
     const countEl = host.querySelector('[data-find-count]');
     const prevBtn = host.querySelector('[data-find-prev]');
     const nextBtn = host.querySelector('[data-find-next]');
-    clearFindMarks(streamInner);
 
     const st = getFindState(paneId);
     const rawQuery = st.query.trim();
     if (!st.open || !rawQuery || !streamInner) {
+        clearPaneFindHighlights(paneId, doc);
         if (countEl) {
             countEl.textContent = '';
             countEl.classList.remove('is-empty');
@@ -52,39 +92,30 @@ function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
     }
 
     const needle = rawQuery.toLowerCase();
-    const walker = document.createTreeWalker(streamInner, NodeFilter.SHOW_TEXT);
-    const textNodes = [];
+    const walker = doc.createTreeWalker(streamInner, NodeFilter.SHOW_TEXT);
+    const ranges = [];
     let curNode;
     while ((curNode = walker.nextNode())) {
-        if (curNode.nodeValue && curNode.nodeValue.toLowerCase().includes(needle)) {
-            textNodes.push(curNode);
-        }
-    }
-
-    const hits = [];
-    for (const node of textNodes) {
-        const text = node.nodeValue;
+        const text = curNode.nodeValue;
+        if (!text) continue;
         const lower = text.toLowerCase();
         let pos = 0;
         let idx = lower.indexOf(needle, pos);
-        if (idx === -1) continue;
-        const frag = document.createDocumentFragment();
         while (idx !== -1) {
-            if (idx > pos) frag.appendChild(document.createTextNode(text.slice(pos, idx)));
-            const mark = document.createElement('mark');
-            mark.className = 'ag-find-hit';
-            mark.textContent = text.slice(idx, idx + rawQuery.length);
-            frag.appendChild(mark);
-            hits.push(mark);
+            const range = doc.createRange();
+            range.setStart(curNode, idx);
+            range.setEnd(curNode, idx + rawQuery.length);
+            if (range.getClientRects().length > 0) {
+                ranges.push(range);
+            }
             pos = idx + rawQuery.length;
             idx = lower.indexOf(needle, pos);
         }
-        if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
-        node.parentNode?.replaceChild(frag, node);
     }
 
-    if (hits.length === 0) {
+    if (ranges.length === 0) {
         st.activeIndex = 0;
+        clearPaneFindHighlights(paneId, doc);
         if (countEl) {
             countEl.textContent = '0 matches';
             countEl.classList.add('is-empty');
@@ -94,17 +125,24 @@ function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
         return;
     }
 
-    st.activeIndex = ((st.activeIndex % hits.length) + hits.length) % hits.length;
-    const current = hits[st.activeIndex];
-    current.classList.add('is-current');
+    st.activeIndex = ((st.activeIndex % ranges.length) + ranges.length) % ranges.length;
+    const currentRange = ranges[st.activeIndex];
+    findRangesByPane.set(paneId, { doc, streamInner, allRanges: ranges, currentRange });
+    syncFindHighlights(doc);
+
     if (countEl) {
-        countEl.textContent = `${st.activeIndex + 1} / ${hits.length}`;
+        countEl.textContent = `${st.activeIndex + 1} / ${ranges.length}`;
         countEl.classList.remove('is-empty');
     }
     if (prevBtn) prevBtn.disabled = false;
     if (nextBtn) nextBtn.disabled = false;
-    if (scrollToCurrent) {
-        current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (scrollToCurrent && streamEl) {
+        const rangeRect = currentRange.getBoundingClientRect();
+        const streamRect = streamEl.getBoundingClientRect();
+        if (rangeRect.width || rangeRect.height) {
+            const targetTop = streamEl.scrollTop + (rangeRect.top - streamRect.top) - (streamRect.height - rangeRect.height) / 2;
+            streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+        }
     }
 }
 
@@ -144,22 +182,18 @@ export function modelShortName(state, session) {
 
 /**
  * Renders a single session into `host`.
- * Options: { paneId, isActive, canSplitRight, canSplitDown, paneCount, isMaximized, isPopout,
- *            onFocus, onClosePane, onToggleMaximize, onSplit, onDockBack }.
+ * Options: { paneId, paneCount, isMaximized, isPopout, onInteract, onClosePane,
+ *            onToggleMaximize, onDockBack }.
  */
 export function renderSessionView(host, session, store, actions, opts = {}) {
     const {
         paneId = 'pane-1',
-        isActive = true,
-        canSplitRight = true,
-        canSplitDown = true,
         paneCount = 1,
         isMaximized = false,
         isPopout = false,
-        onFocus = null,
+        onInteract = null,
         onClosePane = null,
         onToggleMaximize = null,
-        onSplit = null,
         onDockBack = null,
     } = opts;
 
@@ -216,6 +250,35 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     ` : '';
 
     const streamHtml = session.items.map(item => renderStreamItem(item, session, cli)).filter(Boolean).join('');
+    const userMessages = session.items.filter(item => item.kind === 'user');
+    const hasJumpRail = userMessages.length >= 2;
+
+    const jumpRailHtml = hasJumpRail ? `
+        <nav class="ag-jump-rail" data-jump-rail aria-label="Jump to your prompts">
+            ${userMessages.map((msg, idx) => {
+                const snippet = msg.text.replace(/\s+/g, ' ').trim();
+                const shortLabel = snippet.length > 96 ? `${snippet.slice(0, 95)}…` : snippet;
+                return `
+                    <button
+                        type="button"
+                        class="ag-jump-dot-btn ${idx === 0 ? 'is-active' : ''}"
+                        data-jump-msg="${esc(msg.id)}"
+                        data-jump-index="${idx}"
+                        data-jump-time="${esc(fmtClock(msg.time))}"
+                        data-jump-text="${esc(shortLabel)}"
+                        aria-label="Prompt ${idx + 1}: ${esc(shortLabel)}"
+                        ${idx === 0 ? 'aria-current="true"' : ''}
+                    >
+                        <span class="ag-jump-dot" aria-hidden="true"></span>
+                    </button>
+                `;
+            }).join('')}
+        </nav>
+        <div class="ag-jump-preview" data-jump-preview aria-hidden="true">
+            <div class="ag-jump-preview-meta hk-figures" data-jump-preview-meta></div>
+            <div class="ag-jump-preview-text" data-jump-preview-text></div>
+        </div>
+    ` : '';
 
     const idAccountPop = `${paneId}-account-pop`;
     const idOptionsPop = `${paneId}-options-pop`;
@@ -228,7 +291,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const findSt = getFindState(paneId);
 
     host.innerHTML = `
-        <div class="ag-session-shell ${isActive ? 'is-focused' : ''}" data-session-view="${esc(session.id)}">
+        <div class="ag-session-shell" data-session-view="${esc(session.id)}">
             <header class="ag-pane-bar">
                 <div class="ag-pane-drag-zone" ${isPopout ? '' : `draggable="true" data-drag-session="${esc(session.id)}" data-drag-pane="${esc(paneId)}"`} title="${isPopout ? esc(session.folder) : `${esc(session.folder)} — drag to move or split`}">
                     ${isPopout ? '' : `<span class="ag-pane-grip" aria-hidden="true">${iconSvg('move-handle')}</span>`}
@@ -253,17 +316,17 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                             ${iconSvg('back')}
                             Dock back
                         </button>
-                    ` : `
-                        ${paneCount > 1 || isMaximized ? `
-                            <button type="button" class="hk-icon-button small ${isMaximized ? 'ag-icon-lit' : ''}" data-act="maximize" title="${isMaximized ? 'Restore split layout' : 'Maximize pane'}" aria-label="${isMaximized ? 'Restore split layout' : 'Maximize pane'}">
-                                ${iconSvg('view-covers')}
-                            </button>
-                        ` : ''}
-                    `}
+                    ` : ''}
 
                     <button type="button" class="hk-icon-button small" data-menu="${esc(idOptionsPop)}" title="Session options" aria-label="Session options">
                         ${iconSvg('more')}
                     </button>
+
+                    ${!isPopout && (paneCount > 1 || isMaximized) ? `
+                        <button type="button" class="hk-icon-button small ${isMaximized ? 'ag-icon-lit' : ''}" data-act="maximize" title="${isMaximized ? 'Restore split layout' : 'Maximize pane'}" aria-label="${isMaximized ? 'Restore split layout' : 'Maximize pane'}">
+                            ${iconSvg('view-covers')}
+                        </button>
+                    ` : ''}
 
                     ${!isPopout && onClosePane ? `
                         <button type="button" class="hk-icon-button small" data-act="close-pane" title="Hide pane (session keeps running)" aria-label="Hide pane">
@@ -286,11 +349,13 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                     <button type="button" class="hk-icon-button small" data-find-close title="Close find (Esc)" aria-label="Close find">${iconSvg('close')}</button>
                 </div>
 
-                <div class="ag-stream hk-scroll" data-stream>
+                <div class="ag-stream hk-scroll ${hasJumpRail ? 'has-jump-rail' : ''}" data-stream>
                     <div class="ag-stream-inner">
                         ${streamHtml}
                     </div>
                 </div>
+
+                ${jumpRailHtml}
             </div>
 
             ${renderComposer({
@@ -305,7 +370,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         </hk-popover>
 
         <hk-popover id="${esc(idOptionsPop)}" class="hk-popover ag-options-popover" label="Session options">
-            ${renderOptionsPopover(session, { isPopout, canSplitRight, canSplitDown })}
+            ${renderOptionsPopover(session, { isPopout })}
         </hk-popover>
 
         <hk-menu id="${esc(idModelMenu)}" class="hk-menu" label="Model" value="${esc(session.model)}">
@@ -326,11 +391,13 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
 
     if (findSt.open) {
         applyFindHighlights(host, paneId, { scrollToCurrent: false });
+    } else {
+        clearPaneFindHighlights(paneId, host.ownerDocument);
     }
 
     wireSessionViewEvents(host, session, store, actions, {
         paneId, idAccountPop, idOptionsPop, idModelMenu, idEffortMenu, idModeMenu,
-        onFocus, onClosePane, onToggleMaximize, onSplit, onDockBack,
+        onInteract, onClosePane, onToggleMaximize, onDockBack,
     });
 }
 
@@ -421,7 +488,7 @@ function renderAccountPopover(session, cli, acc, now, takesCommands) {
     `;
 }
 
-function renderOptionsPopover(session, { isPopout, canSplitRight, canSplitDown }) {
+function renderOptionsPopover(session, { isPopout }) {
     return `
         <div class="ag-pop-section">
             <div class="ag-pop-label">Conversation detail</div>
@@ -443,14 +510,6 @@ function renderOptionsPopover(session, { isPopout, canSplitRight, canSplitDown }
         ${!isPopout ? `
             <hr class="ag-pop-sep">
             <div class="ag-pop-menu-list">
-                <button type="button" class="ag-pop-menu-item" data-act="split-right" ${canSplitRight ? '' : 'disabled'}>
-                    ${iconSvg('layers')}
-                    <span>Split right</span>
-                </button>
-                <button type="button" class="ag-pop-menu-item" data-act="split-down" ${canSplitDown ? '' : 'disabled'}>
-                    ${iconSvg('lists')}
-                    <span>Split down</span>
-                </button>
                 <button type="button" class="ag-pop-menu-item" data-act="pop-out">
                     ${iconSvg('leaves-app')}
                     <span>Pop out into own window</span>
@@ -594,7 +653,7 @@ function renderStreamItem(item, session, cli) {
 
     if (item.kind === 'user') {
         return `
-            <article class="ag-msg ag-msg-user">
+            <article class="ag-msg ag-msg-user" data-user-msg-id="${esc(item.id)}">
                 <div class="ag-user-bubble">
                     <div class="ag-msg-body">${esc(item.text)}</div>
                     ${item.files?.length || item.images?.length ? `
@@ -982,10 +1041,101 @@ function renderComposer({
     `;
 }
 
+function wireJumpRail(host) {
+    const rail = host.querySelector('[data-jump-rail]');
+    const streamEl = host.querySelector('[data-stream]');
+    const wrapEl = host.querySelector('.ag-stream-wrap');
+    const previewEl = host.querySelector('[data-jump-preview]');
+    const previewMeta = host.querySelector('[data-jump-preview-meta]');
+    const previewText = host.querySelector('[data-jump-preview-text]');
+    if (!rail || !streamEl || !wrapEl) return;
+
+    const dotBtns = [...rail.querySelectorAll('[data-jump-msg]')];
+    const userEls = dotBtns.map(b => streamEl.querySelector(`[data-user-msg-id="${CSS.escape(b.dataset.jumpMsg)}"]`));
+    if (dotBtns.length < 2) return;
+
+    let pinnedUntil = 0;
+    let rafId = 0;
+
+    const setActive = idx => {
+        for (let i = 0; i < dotBtns.length; i++) {
+            const on = i === idx;
+            dotBtns[i].classList.toggle('is-active', on);
+            if (on) dotBtns[i].setAttribute('aria-current', 'true');
+            else dotBtns[i].removeAttribute('aria-current');
+        }
+    };
+
+    const syncActiveFromScroll = () => {
+        rafId = 0;
+        if (performance.now() < pinnedUntil) return;
+        const streamRect = streamEl.getBoundingClientRect();
+        const atBottom = streamEl.scrollTop > 0
+            && (streamEl.scrollTop + streamEl.clientHeight >= streamEl.scrollHeight - 8);
+        let activeIdx = 0;
+        if (atBottom) {
+            activeIdx = userEls.length - 1;
+        } else {
+            const cutoff = streamRect.top + Math.min(140, streamRect.height * 0.35);
+            for (let i = 0; i < userEls.length; i++) {
+                const el = userEls[i];
+                if (!el) continue;
+                if (el.getBoundingClientRect().top <= cutoff) activeIdx = i;
+                else break;
+            }
+        }
+        setActive(activeIdx);
+    };
+
+    streamEl.addEventListener('scroll', () => {
+        if (!rafId) rafId = requestAnimationFrame(syncActiveFromScroll);
+    }, { passive: true });
+    requestAnimationFrame(syncActiveFromScroll);
+
+    const showPreview = btn => {
+        if (!previewEl || !previewMeta || !previewText) return;
+        const idx = Number(btn.dataset.jumpIndex) + 1;
+        previewMeta.textContent = `Prompt ${idx} · ${btn.dataset.jumpTime || ''}`;
+        previewText.textContent = btn.dataset.jumpText || '';
+        previewEl.classList.add('is-shown');
+        const wrapRect = wrapEl.getBoundingClientRect();
+        const btnRect = btn.getBoundingClientRect();
+        const prevH = previewEl.offsetHeight || 52;
+        const idealTop = (btnRect.top - wrapRect.top) + (btnRect.height - prevH) / 2;
+        const clampedTop = Math.max(10, Math.min(wrapRect.height - prevH - 10, idealTop));
+        previewEl.style.top = `${Math.round(clampedTop)}px`;
+    };
+
+    const hidePreview = () => {
+        previewEl?.classList.remove('is-shown');
+    };
+
+    for (let i = 0; i < dotBtns.length; i++) {
+        const btn = dotBtns[i];
+        btn.addEventListener('pointerenter', () => showPreview(btn));
+        btn.addEventListener('focus', () => showPreview(btn));
+        btn.addEventListener('blur', hidePreview);
+        btn.addEventListener('click', () => {
+            const target = userEls[i];
+            if (!target) return;
+            pinnedUntil = performance.now() + 450;
+            setActive(i);
+            const targetTop = streamEl.scrollTop + (target.getBoundingClientRect().top - streamEl.getBoundingClientRect().top) - 18;
+            streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+            target.classList.remove('is-jump-target');
+            void target.offsetWidth;
+            target.classList.add('is-jump-target');
+            setTimeout(() => target.classList.remove('is-jump-target'), 950);
+        });
+    }
+
+    rail.addEventListener('pointerleave', hidePreview);
+}
+
 function wireSessionViewEvents(host, session, store, actions, ctx) {
     const {
         paneId, idAccountPop, idOptionsPop, idModelMenu, idEffortMenu, idModeMenu,
-        onFocus, onClosePane, onToggleMaximize, onSplit, onDockBack,
+        onInteract, onClosePane, onToggleMaximize, onDockBack,
     } = ctx;
 
     const accountPop = host.querySelector(`#${CSS.escape(idAccountPop)}`);
@@ -993,12 +1143,14 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     const findBar = host.querySelector('[data-find-bar]');
     const findInput = host.querySelector('[data-find-input]');
 
+    wireJumpRail(host);
+
     const closeFind = () => {
         const st = getFindState(paneId);
         st.open = false;
         findBar?.classList.add('is-hidden');
         host.querySelector('[data-act="find-in-session"]')?.classList.remove('ag-icon-lit');
-        clearFindMarks(host.querySelector('.ag-stream-inner'));
+        clearPaneFindHighlights(paneId, host.ownerDocument);
     };
 
     const stepFind = delta => {
@@ -1028,7 +1180,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     host.querySelector('[data-find-close]')?.addEventListener('click', closeFind);
 
     host.querySelector('.ag-session-shell')?.addEventListener('pointerdown', () => {
-        onFocus?.();
+        onInteract?.();
     });
 
     const closeAllPops = () => {
@@ -1091,8 +1243,6 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             if (act === 'maximize') { onToggleMaximize?.(); return; }
             if (act === 'pop-out') { closeAllPops(); actions.popOutSession(session.id); return; }
             if (act === 'dock-back') { onDockBack?.(); return; }
-            if (act === 'split-right') { closeAllPops(); onSplit?.('right'); return; }
-            if (act === 'split-down') { closeAllPops(); onSplit?.('bottom'); return; }
             if (act === 'interrupt') { doInterrupt(); return; }
             if (act === 'switch-account') { closeAllPops(); actions.openSwitchDialogStub(session); return; }
             if (act === 'open-cli') { doOpenCli(); return; }

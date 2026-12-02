@@ -52,20 +52,20 @@ with part 7 (its published limits measured then), the shared GitHub repository w
     countdown ticker and Agora's own part styles (built on house-kit tokens without restyling kit
     parts).
   - `ui/data.js` — single switch choosing invented (`ui/proto/`) vs live data (part 2).
-  - `ui/format.js`, `ui/shell.js` — English number/time formatting, top-bar shell (three
-    prototype comparison variants: calm 60 px house top bar, 60 px top bar with centered `Ctrl+K`
-    Quick Jump, and 44 px slim bar; fixed Sessions list toggle, Quick Jump dialog, and Quit
-    dialog).
-  - `ui/workspace.js`, `ui/session-view.js`, `ui/screens/sessions.js` — Screen 1: spatial snapped
-    tiling split tree with empty slots (up to 4 areas, free placement into halves/corners even
-    for the first or sole session, visible drop areas while dragging, clamped draggable dividers,
-    maximize/restore, click-to-hide single session, optional unfocus on multi-pane), smooth-sliding
-    Sessions drawer, and calm progressive-disclosure Session view.
+  - `ui/format.js`, `ui/shell.js` — English number/time formatting, calm 60 px house top-bar shell
+    with the fixed `After nav` Sessions list toggle, Quick Jump dialog (`Ctrl+K`), and Quit
+    dialog.
+  - `ui/workspace.js`, `ui/session-view.js`, `ui/screens/sessions.js` — Screen 1: strict 2×2
+    (`/4`) spatial snapped tiling split tree with empty slots and no explicit pane focus (free
+    placement via clean 2×2 hairline drop preview, click-to-toggle open/hide into empty slots or
+    splits, drag to replace/swap, clamped draggable dividers, maximize/restore next to hide),
+    smooth-sliding Sessions drawer with CLI filter, and calm progressive-disclosure Session view
+    with CSS Custom Highlight Find and a user-message jump rail.
   - `ui/popout.html`, `ui/popout.js` — standalone pop-out window host synchronized with the main
     workspace so any session can detach to its own window and dock back.
   - `ui/proto/data.js`, `ui/proto/bar.js` — single invented dataset (§14) and slim collapsible
-    prototype bar outside the app (shell variant switcher, state switcher, and accounts-only
-    Windows tray menu preview), gated by `isPrototype`.
+    prototype bar outside the app (state switcher, accounts-only Windows tray menu preview, and
+    reset), gated by `isPrototype`.
   - `ui/house-kit/` — verbatim copy of the H7 house kit (*The interface*).
 
 Core and adapter trees grow from part 2.
@@ -208,23 +208,25 @@ app alone leaves the prototype behind for good.
   `ui/popout.html`, `ui/popout.js`, `ui/agora.css`): strict 2×2 (`/4`) spatial binary split tree
   (full, halves, and corners only — at most one row split and one column split per path; empty
   slots keep sibling panes steady when closing or popping out, returning to the empty canvas with
-  *New session* only when the last session closes; clamped draggable dividers, maximize/restore,
-  click-to-hide single session, optional focus with click-outside unfocus), smooth-sliding
-  Sessions drawer, prototype drop-preview variants (`2×2 grid` clean hairline blueprint and
-  Windows 11-style top-center `Snap bar`), prototype sidebar-toggle placements (`After nav`,
-  `Edge tab`, `Pane corner`), and standalone synchronized pop-out windows.
-- **Session view, in-session Find & account quota popover** (`ui/session-view.js`, `ui/format.js`,
-  `ui/agora.css`): slim single-line pane bar with clickable account/quota chip (opening live
-  window bars, clock-anchored reset countdowns, pace, switch and terminal handoff), Find button
-  and floating `Ctrl+F` find bar with match count, highlights and prev/next navigation,
-  conversation stream reacting to Quiet/Standard/Full verbosity (messages, folded
-  thinking/tools/subagents, plans, diffs, compactions, switch dividers, inline
+  *New session* only when the last session closes; no explicit pane focus — clicking a drawer row
+  toggles a session open into an empty slot/split or hides it, dragging onto a pane replaces/swaps,
+  clamped draggable dividers, maximize/restore beside hide), smooth-sliding Sessions drawer with
+  `After nav` top-bar toggle and CLI filter, clean `2×2 grid` hairline drop blueprint, and
+  standalone synchronized pop-out windows.
+- **Session view, in-session Find, jump rail & account quota popover** (`ui/session-view.js`,
+  `ui/format.js`, `ui/agora.css`): slim single-line pane bar (`[Account chip] [Find] [⋮]
+  [Maximize] [×]`) with clickable account/quota chip (opening live window bars, clock-anchored
+  reset countdowns, pace, switch and terminal handoff), zero-DOM-mutation Find via CSS Custom
+  Highlights (`CSS.highlights` + `::highlight(...)`) with `Ctrl+F` targeting the last-interacted
+  pane, right-edge user-message jump rail (shown for 2+ user prompts with hover preview, active
+  scroll tracking and smooth jump), conversation stream reacting to Quiet/Standard/Full verbosity
+  (messages, folded thinking/tools/subagents, plans, diffs, compactions, switch dividers, inline
   permissions/questions, unknown CLI events at Full), and composer with footer selectors (model,
   effort, mode, context ring, `/` commands, `@` files, attachments, queued messages), identical
   across CLIs with adapter-lacked controls omitted.
 - **Prototype bar & tray menu preview** (`ui/proto/bar.js`, `ui/shell.js`, `ui/agora.css`): slim
-  collapsible out-of-app bar gated by `isPrototype` for comparing Screen 1 toggle and drop
-  variants, screen states, and accounts-only Windows tray menu preview alongside the calm 60 px
+  collapsible out-of-app bar gated by `isPrototype` for switching screen states, opening the
+  accounts-only Windows tray menu preview, and resetting prototype data alongside the calm 60 px
   house `Top bar` (local until the house kit's prototype bar arrives).
 
 ---

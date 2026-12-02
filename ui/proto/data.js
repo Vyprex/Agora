@@ -355,6 +355,14 @@ function initialState() {
                     summary: 'Found 6 call sites across 5 files; ws-upgrade.ts needs to ignore rotation cookies on WebSocket handshakes.',
                 },
                 {
+                    id: 'i-4b',
+                    kind: 'user',
+                    time: now - 54 * MIN,
+                    text: 'Go ahead with the split cookie format and 15 s grace window. Make sure WebSocket upgrades ignore Set-Cookie headers.',
+                    files: ['src/cookie.ts'],
+                    rewindable: true,
+                },
+                {
                     id: 'i-5',
                     kind: 'switch',
                     time: now - 48 * MIN,
@@ -379,6 +387,14 @@ function initialState() {
                     beforeTokens: 164200,
                     afterTokens: 58900,
                     summary: 'Earlier exploration and initial test failures compacted into session summary.',
+                },
+                {
+                    id: 'i-7b',
+                    kind: 'user',
+                    time: now - 19 * MIN,
+                    text: 'Run the auth unit tests and check if any middleware fixtures break with the new two-part token.',
+                    files: ['src/rotation.test.ts'],
+                    rewindable: true,
                 },
                 {
                     id: 'i-8',
@@ -406,6 +422,14 @@ function initialState() {
                     time: now - 4 * MIN,
                     eventType: 'stream_checkpoint_v2',
                     raw: '{"type":"stream_checkpoint_v2","checkpoint_id":"chk_01J9X8","dirty_files":2,"cli_version":"2.1.334"}',
+                },
+                {
+                    id: 'i-10b',
+                    kind: 'user',
+                    time: now - 3 * MIN,
+                    text: 'Nice — kick off the integration suite in the background and verify the Prisma migration diff before wrapping up.',
+                    files: [],
+                    rewindable: true,
                 },
                 {
                     id: 'i-11',
@@ -997,6 +1021,14 @@ function initialState() {
                     output: 'Loaded custom element definitions for hk-segmented, hk-switch, hk-menu, hk-popover, hk-dialog.',
                 },
                 {
+                    id: 'as-2b',
+                    kind: 'user',
+                    time: now - 2 * MIN,
+                    text: 'Keep the top bar calm and make sure agy sessions omit the rewind button automatically.',
+                    files: ['ui/session-view.js'],
+                    rewindable: false,
+                },
+                {
                     id: 'as-3',
                     kind: 'assistant',
                     time: now - 35 * 1000,
@@ -1086,17 +1118,13 @@ function initialState() {
         ui: {
             route: 'sessions',
             protoScenario: 'full',     // 'full' | 'empty' | 'all-refused' | 'error'
-            toggleVariant: 'after-nav', // 'after-nav' | 'edge-tab' | 'pane-corner'
-            dropVariant: 'grid-2x2',    // 'grid-2x2' | 'snap-bar'
             protoBarCollapsed: false,
             drawerOpen: true,
             endedGroupOpen: false,
-            activePaneId: 'pane-1',
             maximizedPaneId: null,
             layout: { type: 'pane', id: 'pane-1', sessionId: 's-auth-refactor' },
             poppedOutIds: [],
             defaultVerbosity: 'standard',
-            sessionSearch: '',
             sessionCliFilter: 'all',
         },
         clis,
