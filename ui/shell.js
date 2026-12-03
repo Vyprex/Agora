@@ -2,7 +2,7 @@
 
 import { iconSvg } from './house-kit/icons.js';
 import { closeDialog, openDialog, say } from './house-kit/layers.js';
-import { esc, fmtPercent, fmtRemaining, stateTone } from './format.js';
+import { accountStatusText, esc, isLiveSession, stateTone } from './format.js';
 
 function headerMarkup(route, hasHealthWarn) {
     const healthDot = `<span class="ag-health-dot ${hasHealthWarn ? '' : 'is-hidden'}" title="A health check needs attention"></span>`;
@@ -227,7 +227,7 @@ function drawQuickJumpResults(appEl, store, actions, query) {
     }
 
     const matchedSessions = state.sessions.filter(s => {
-        if (!q) return s.state !== 'ended' || Boolean(s.failedResume);
+        if (!q) return isLiveSession(s);
         return `${s.title} ${s.repoLabel} ${s.folder} ${s.branch} ${s.model}`.toLowerCase().includes(q);
     }).slice(0, 6);
 
@@ -265,10 +265,7 @@ function drawQuickJumpResults(appEl, store, actions, query) {
                 <div role="listbox" aria-label="Accounts">
                     ${matchedAccounts.map(a => {
                         const cli = state.clis[a.cli];
-                        const p = a.limits[0];
-                        const stat = a.state === 'signed-out'
-                            ? 'Signed out'
-                            : p ? `${fmtPercent(p.used)} · resets in ${fmtRemaining(p.resetsAt, now)}` : 'Ready';
+                        const stat = accountStatusText(a, now);
                         return `
                             <div class="hk-row ag-jump-row" role="option" data-jump-route="overview">
                                 <button type="button" class="hk-row-main ag-jump-btn">

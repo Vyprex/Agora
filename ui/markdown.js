@@ -14,6 +14,11 @@ const KEYWORDS = new Set([
     'CREATE', 'TABLE', 'ALTER', 'INDEX', 'INSERT', 'UPDATE', 'DELETE', 'BEGIN', 'COMMIT',
 ]);
 
+const HASH_COMMENT_LANGS = new Set([
+    'sh', 'bash', 'zsh', 'shell', 'py', 'python', 'rb', 'ruby', 'yaml', 'yml', 'toml', 'ini',
+    'conf', 'dockerfile', 'makefile', 'perl', 'r', 'powershell', 'ps1',
+]);
+
 /** Lightweight syntax tinting over already-plain source text (escaped before wrapping). */
 export function highlightCode(raw, lang = '') {
     const cleanLang = (lang || '').toLowerCase();
@@ -25,14 +30,17 @@ export function highlightCode(raw, lang = '') {
         }).join('\n');
     }
 
-    const tokenRe = /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:[._]\d+)*\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+    const allowHashComments = HASH_COMMENT_LANGS.has(cleanLang);
+    const tokenRe = allowHashComments
+        ? /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:[._]\d+)*\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g
+        : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:[._]\d+)*\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
     let out = '';
     let last = 0;
     let m;
     while ((m = tokenRe.exec(raw)) !== null) {
         if (m.index > last) out += esc(raw.slice(last, m.index));
         const tok = m[0];
-        if (tok.startsWith('//') || tok.startsWith('/*') || (tok.startsWith('#') && !cleanLang.includes('css'))) {
+        if (tok.startsWith('//') || tok.startsWith('/*') || (allowHashComments && tok.startsWith('#'))) {
             out += `<span class="ag-tok-com">${esc(tok)}</span>`;
         } else if (tok[0] === '"' || tok[0] === "'" || tok[0] === '`') {
             out += `<span class="ag-tok-str">${esc(tok)}</span>`;
@@ -49,8 +57,15 @@ export function highlightCode(raw, lang = '') {
     return out;
 }
 
+function formatEmphasis(str) {
+    return str
+        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
+        .replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+}
+
 function renderInline(text) {
-    // Protect inline code spans first so formatting inside backticks stays literal.
+    // Protect inline code spans and links in slots so emphasis syntax inside backticks or URLs stays literal.
     const slots = [];
     let s = esc(text).replace(/`([^`\n]+)`/g, (_, code) => {
         const idx = slots.push(`<code class="ag-inline-code">${code}</code>`) - 1;
@@ -58,15 +73,17 @@ function renderInline(text) {
     });
 
     // Links: [label](https://... or http://...)
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => (
-        `<a class="ag-md-link" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
-    ));
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+        const idx = slots.push(`<a class="ag-md-link" href="${url}" target="_blank" rel="noopener noreferrer">${formatEmphasis(label)}</a>`) - 1;
+        return `\u0000${idx}\u0000`;
+    });
     // Strong, emphasis, strikethrough.
-    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
-    s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    s = formatEmphasis(s);
 
-    return s.replace(/\u0000(\d+)\u0000/g, (_, idx) => slots[Number(idx)]);
+    while (/\u0000\d+\u0000/.test(s)) {
+        s = s.replace(/\u0000(\d+)\u0000/g, (_, idx) => slots[Number(idx)]);
+    }
+    return s;
 }
 
 function renderCodeBlock(lang, code) {
@@ -118,7 +135,16 @@ export function renderMarkdown(source) {
         parts.push({ kind: 'code', lang: m[1].trim(), code: m[2] });
         last = fenceRe.lastIndex;
     }
-    if (last < raw.length) parts.push({ kind: 'prose', text: raw.slice(last) });
+    if (last < raw.length) {
+        const tail = raw.slice(last);
+        const unclosed = /^([\s\S]*?)```([^\n`]*)\n([\s\S]*)$/.exec(tail);
+        if (unclosed) {
+            if (unclosed[1]) parts.push({ kind: 'prose', text: unclosed[1] });
+            parts.push({ kind: 'code', lang: unclosed[2].trim(), code: unclosed[3] });
+        } else {
+            parts.push({ kind: 'prose', text: tail });
+        }
+    }
 
     return parts.map(part => {
         if (part.kind === 'code') return renderCodeBlock(part.lang, part.code);
@@ -142,11 +168,13 @@ function renderProse(text) {
             continue;
         }
 
-        // Heading (#, ##, ###)
-        const head = /^(#{1,4})\s+(.+)$/.exec(line.trim());
+        // Heading (# through ###### mapped onto h3..h6)
+        const head = /^(#{1,6})\s+(.+)$/.exec(line.trim());
         if (head) {
-            const level = Math.min(4, head[1].length);
-            out.push(`<h${level + 2} class="ag-md-h ag-md-h${level}">${renderInline(head[2])}</h${level + 2}>`);
+            const mdLevel = head[1].length;
+            const styleLevel = Math.min(4, mdLevel);
+            const tagLevel = Math.min(6, mdLevel + 2);
+            out.push(`<h${tagLevel} class="ag-md-h ag-md-h${styleLevel}">${renderInline(head[2])}</h${tagLevel}>`);
             i++;
             continue;
         }
@@ -209,7 +237,7 @@ function renderProse(text) {
         while (
             i < lines.length
             && lines[i].trim()
-            && !/^(#{1,4})\s+/.test(lines[i].trim())
+            && !/^(#{1,6})\s+/.test(lines[i].trim())
             && !/^\s*[-*•]\s+/.test(lines[i])
             && !/^\s*\d+\.\s+/.test(lines[i])
             && !/^\s*>\s?/.test(lines[i])

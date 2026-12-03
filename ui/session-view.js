@@ -36,6 +36,62 @@ const findStates = new Map(); // paneId -> { open, query, activeIndex }
 const findRangesByPane = new Map(); // paneId -> { doc, streamInner, allRanges, currentRange }
 const scrollStateByPane = new Map(); // paneId -> { sessionId, atBottom, scrollTop }
 const pendingInspectorFocusByPane = new Map(); // paneId -> cardId
+const hostAbortControllers = new WeakMap();
+const activeSessionCleanups = new Set();
+
+function cancelActiveSessionInteractions() {
+    for (const fn of [...activeSessionCleanups]) {
+        activeSessionCleanups.delete(fn);
+        try { fn(); } catch { /* ignore */ }
+    }
+}
+
+window.addEventListener('blur', cancelActiveSessionInteractions);
+
+/** Captures every pane's stream scroll position and active composer/find focus before DOM wipe. */
+export function capturePaneState(container) {
+    if (!container) return null;
+    for (const root of container.querySelectorAll('[data-pane-root]')) {
+        const pid = root.dataset.paneRoot;
+        const sid = root.dataset.sessionView;
+        const stream = root.querySelector('[data-stream]');
+        if (pid && sid && stream) {
+            const atBottom = stream.scrollTop + stream.clientHeight >= stream.scrollHeight - 40;
+            scrollStateByPane.set(pid, {
+                sessionId: sid,
+                atBottom,
+                scrollTop: stream.scrollTop,
+            });
+        }
+    }
+    const doc = container.ownerDocument;
+    const active = doc?.activeElement;
+    if (!active || !container.contains(active)) return null;
+    const paneRoot = active.closest('[data-pane-root]');
+    if (!paneRoot) return null;
+    const paneId = paneRoot.dataset.paneRoot;
+    if (active.matches('[data-composer-input]')) {
+        return { paneId, kind: 'composer', start: active.selectionStart, end: active.selectionEnd };
+    }
+    if (active.matches('[data-find-input]')) {
+        return { paneId, kind: 'find', start: active.selectionStart, end: active.selectionEnd };
+    }
+    return null;
+}
+
+/** Restores composer or find input focus + caret selection after a workspace re-render. */
+export function restorePaneFocus(container, saved) {
+    if (!container || !saved?.paneId) return;
+    const sel = saved.kind === 'find'
+        ? `[data-pane-root="${CSS.escape(saved.paneId)}"] [data-find-input]`
+        : `[data-pane-root="${CSS.escape(saved.paneId)}"] [data-composer-input]`;
+    const el = container.querySelector(sel);
+    if (!el || el.disabled) return;
+    el.focus({ preventScroll: true });
+    if (typeof saved.start === 'number' && typeof saved.end === 'number') {
+        try { el.setSelectionRange(saved.start, saved.end); } catch { /* ignore */ }
+    }
+}
 
 const INSPECTOR_MIN_W = 220;
 const INSPECTOR_MAX_W = 420;
@@ -433,12 +489,117 @@ export function openContextDialog(doc, session, store) {
     openDialog(dlg);
 }
 
+function openRewindDialog(doc, session, msgId, store) {
+    let dlg = doc.getElementById('ag-rewind-dialog');
+    if (!dlg) {
+        dlg = doc.createElement('dialog');
+        dlg.id = 'ag-rewind-dialog';
+        dlg.className = 'hk-dialog';
+        dlg.setAttribute('aria-labelledby', 'ag-rewind-title');
+        doc.body.append(dlg);
+    }
+
+    const item = session.items.find(x => x.id === msgId);
+    const preview = (item?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 96);
+
+    dlg.innerHTML = `
+        <div class="hk-dialog-body">
+            <div class="hk-dialog-head">
+                <h2 class="hk-dialog-title" id="ag-rewind-title">Rewind session</h2>
+                <button type="button" class="hk-icon-button small" data-close aria-label="Close">${iconSvg('close')}</button>
+            </div>
+            <p class="hk-note">Choose what to rewind to this turn${preview ? ` (“${esc(preview)}${(item?.text?.length ?? 0) > 96 ? '…' : ''}”)` : ''}:</p>
+            <div class="hk-answers">
+                <button type="button" class="hk-answer" data-rewind-mode="both">
+                    <span>Files &amp; conversation</span>
+                    <span class="hk-note">Revert edits made after this point and drop later messages</span>
+                </button>
+                <button type="button" class="hk-answer" data-rewind-mode="conversation">
+                    <span>Conversation only</span>
+                    <span class="hk-note">Drop later messages and keep current files on disk</span>
+                </button>
+                <button type="button" class="hk-answer" data-rewind-mode="files">
+                    <span>Files only</span>
+                    <span class="hk-note">Revert file edits made after this point and keep the conversation</span>
+                </button>
+            </div>
+            <div class="hk-dialog-actions">
+                <button type="button" class="hk-button" data-close>Cancel</button>
+            </div>
+        </div>
+    `;
+
+    dlg.onclick = e => {
+        const btn = e.target.closest('[data-rewind-mode]');
+        if (!btn) return;
+        const mode = btn.dataset.rewindMode;
+        closeDialog(dlg, 'pick');
+        store.update(s => {
+            const target = s.sessions.find(x => x.id === session.id);
+            if (!target) return;
+            const idx = target.items.findIndex(x => x.id === msgId);
+            if (idx < 0) return;
+            if (mode === 'both' || mode === 'conversation') {
+                target.items = target.items.slice(0, idx + 1);
+            } else if (mode === 'files') {
+                target.items = target.items.filter((it, i) => i <= idx || it.kind !== 'diff');
+            }
+            target.state = 'idle';
+            target.waitingKind = null;
+            target.updatedAt = Date.now();
+        });
+        const labels = {
+            both: 'Rewound files and conversation to that point',
+            conversation: 'Rewound conversation only (files kept)',
+            files: 'Reverted file edits after that point (conversation kept)',
+        };
+        say(labels[mode] ?? 'Rewound session');
+    };
+
+    openDialog(dlg);
+}
+
+function openTerminalResumeWarning(doc, onConfirm) {
+    let dlg = doc.getElementById('ag-term-warn-dialog');
+    if (!dlg) {
+        dlg = doc.createElement('dialog');
+        dlg.id = 'ag-term-warn-dialog';
+        dlg.className = 'hk-dialog';
+        dlg.setAttribute('aria-labelledby', 'ag-term-warn-title');
+        doc.body.append(dlg);
+    }
+
+    dlg.innerHTML = `
+        <div class="hk-dialog-body">
+            <div class="hk-dialog-head">
+                <h2 class="hk-dialog-title" id="ag-term-warn-title">Session still running in terminal</h2>
+                <button type="button" class="hk-icon-button small" data-close aria-label="Close">${iconSvg('close')}</button>
+            </div>
+            <p>This session still appears to be running in your terminal. Two CLI processes writing to the same transcript at once can corrupt it. Close the terminal first, or resume here anyway.</p>
+            <div class="hk-dialog-actions">
+                <button type="button" class="hk-button" data-close>Cancel</button>
+                <button type="button" class="hk-button danger primary" id="ag-term-resume-anyway">Resume anyway</button>
+            </div>
+        </div>
+    `;
+
+    dlg.querySelector('#ag-term-resume-anyway')?.addEventListener('click', () => {
+        closeDialog(dlg, 'pick');
+        onConfirm();
+    });
+    openDialog(dlg);
+}
+
 /**
  * Renders a single session into `host`.
  * Options: { paneId, paneCount, isMaximized, isPopout, onInteract, onClosePane,
  *            onToggleMaximize, onDockBack }.
  */
 export function renderSessionView(host, session, store, actions, opts = {}) {
+    cancelActiveSessionInteractions();
+    hostAbortControllers.get(host)?.abort();
+    const ac = new AbortController();
+    hostAbortControllers.set(host, ac);
     const {
         paneId = 'pane-1',
         paneCount = 1,
@@ -454,11 +615,13 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const cli = state.clis[session.cli];
     const acc = state.accounts.find(a => a.id === session.accountId);
     const otherAccounts = state.accounts.filter(a => a.cli === session.cli && a.id !== session.accountId);
-    const firstReadyOther = otherAccounts.find(a => a.state === 'ready');
+    const firstReadyOther = otherAccounts.find(a => a.state === 'ready') ?? otherAccounts.find(a => a.state === 'on-credits');
+    const firstNonCreditOther = otherAccounts.find(a => a.state === 'ready');
     const countdown = session.countdownId ? state.countdowns.find(c => c.id === session.countdownId && c.active) : null;
     const now = Date.now();
     const tone = stateTone(session);
     const takesCommands = !['ended', 'in-terminal', 'stopped-restart'].includes(session.state);
+    const hasBg = (session.backgroundTasks?.length ?? 0) > 0;
     const transcript = normalizeTranscript(state);
     const stats = computeSessionStats(session);
     const contextRatio = Math.min(1, session.contextUsed / Math.max(1, session.contextMax));
@@ -482,9 +645,11 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const accountChipWarn = acc && (acc.state !== 'ready' || (primaryWindow && primaryWindow.used >= 0.85));
     const accountChipPct = acc?.state === 'signed-out'
         ? 'Signed out'
-        : primaryWindow
-            ? fmtPercent(primaryWindow.used)
-            : '';
+        : acc?.state === 'on-credits'
+            ? 'Credits'
+            : primaryWindow
+                ? fmtPercent(primaryWindow.used)
+                : '';
 
     const stoppedSameAccount = state.sessions.filter(
         s => s.state === 'stopped-limit' && s.accountId === session.accountId
@@ -494,24 +659,25 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         : 0;
 
     const noticesHtml = renderSessionNotices({
-        session, state, acc, cli, firstReadyOther, countdown, sharedCdCount, stoppedSameAccount, now,
+        session, state, acc, cli, firstReadyOther, firstNonCreditOther, countdown, sharedCdCount, stoppedSameAccount, hasBg, now,
     });
 
-    // Compact single-line background-task pill (shown when tasks exist and inspector is closed).
-    const bgHtml = session.backgroundTasks.length && !inspectorOpen ? `
+    // Multi-task background-work pills (each with its own stop control per §7.1 when inspector is closed).
+    const bgHtml = hasBg && !inspectorOpen ? `
         <div class="ag-bg-pill-bar" aria-label="Running background work">
-            <div class="ag-bg-pill">
-                <span class="ag-bg-pulse" aria-hidden="true"></span>
-                <span class="ag-bg-count">${session.backgroundTasks.length} background</span>
-                <span class="ag-bg-sep">·</span>
-                <span class="ag-bg-cmd ag-mono" title="${esc(session.backgroundTasks[0].label)}">${esc(session.backgroundTasks[0].label)}</span>
-                <span class="ag-bg-time hk-note hk-figures" data-live-elapsed="${session.backgroundTasks[0].startedAt}">${esc(fmtElapsed(now - session.backgroundTasks[0].startedAt))}</span>
-                <button type="button" class="ag-bg-stop-btn" data-stop-bg="${esc(session.backgroundTasks[0].id)}" title="Stop background task">Stop</button>
-            </div>
+            ${session.backgroundTasks.map((task, idx) => `
+                <div class="ag-bg-pill">
+                    <span class="ag-bg-pulse" aria-hidden="true"></span>
+                    ${idx === 0 && session.backgroundTasks.length > 1 ? `<span class="ag-bg-count">${session.backgroundTasks.length} background</span><span class="ag-bg-sep">·</span>` : ''}
+                    <span class="ag-bg-cmd ag-mono" title="${esc(task.label)}">${esc(task.label)}</span>
+                    <span class="ag-bg-time hk-note hk-figures" data-live-elapsed="${task.startedAt}">${esc(fmtElapsed(now - task.startedAt))}</span>
+                    <button type="button" class="ag-bg-stop-btn" data-stop-bg="${esc(task.id)}" title="Stop background task">Stop</button>
+                </div>
+            `).join('')}
         </div>
     ` : '';
 
-    const streamHtml = renderStreamBody(session, cli, transcript, now);
+    const streamHtml = renderStreamBody(session, cli, transcript, now, takesCommands);
     const userMessages = session.items.filter(item => item.kind === 'user');
     const hasJumpRail = userMessages.length >= 2;
 
@@ -663,11 +829,11 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         </div>
 
         <hk-popover id="${esc(idAccountPop)}" class="hk-popover ag-account-popover" label="Account and session details">
-            ${renderAccountPopover(session, cli, acc, now, takesCommands)}
+            ${renderAccountPopover(session, cli, acc, now, takesCommands, hasBg)}
         </hk-popover>
 
         <hk-popover id="${esc(idTitlePop)}" class="hk-popover ag-title-popover" label="Session menu">
-            ${renderTitlePopover(session, state, cli, { isPopout, takesCommands })}
+            ${renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasBg })}
         </hk-popover>
 
         ${inspectorOpen ? `
@@ -703,7 +869,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
 
     wireSessionViewEvents(host, session, store, actions, {
         paneId, idAccountPop, idTitlePop, idInspCustomize, idModelPop, idModeMenu,
-        onInteract, onClosePane, onToggleMaximize, onDockBack,
+        onInteract, onClosePane, onToggleMaximize, onDockBack, signal: ac.signal,
     });
 
     const pendingCardId = pendingInspectorFocusByPane.get(paneId);
@@ -717,8 +883,12 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
 
 // --- Session Title Menu Popover ------------------------------------------------------------------
 
-function renderTitlePopover(session, state, cli, { isPopout, takesCommands }) {
+function renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasBg }) {
     const sections = state.ui.customSections ?? [];
+    const blockImmediate = session.state === 'working' || hasBg;
+    const blockReason = session.state === 'working'
+        ? 'Wait for a stopping point or interrupt first'
+        : 'Stop running background work before handing over to the real CLI';
 
     return `
         <div class="ag-pop-menu-list">
@@ -757,7 +927,7 @@ function renderTitlePopover(session, state, cli, { isPopout, takesCommands }) {
         <div class="ag-pop-menu-list">
             <button type="button" class="ag-pop-menu-item" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>
                 ${iconSvg('switch-mode')}
-                <span>${session.state === 'working' ? 'Switch at next stop…' : 'Switch account…'}</span>
+                <span>${blockImmediate ? 'Switch at next stop…' : 'Switch account…'}</span>
             </button>
             ${cli.supportsFork ? `
                 <button type="button" class="ag-pop-menu-item" data-act="fork-session">
@@ -765,7 +935,7 @@ function renderTitlePopover(session, state, cli, { isPopout, takesCommands }) {
                     <span>Fork as copy</span>
                 </button>
             ` : ''}
-            <button type="button" class="ag-pop-menu-item" data-act="open-cli" ${session.state === 'working' ? 'disabled title="Wait for a stopping point or interrupt first"' : ''}>
+            <button type="button" class="ag-pop-menu-item" data-act="open-cli" ${blockImmediate ? `disabled title="${esc(blockReason)}"` : ''}>
                 ${iconSvg('leaves-app')}
                 <span>Open in real CLI</span>
             </button>
@@ -889,8 +1059,11 @@ function renderInspectorCard(cardId, ctx) {
 
                 <div class="ag-insp-env-actions">
                     <button type="button" class="hk-button small quiet" data-act="add-attached-dir" ${takesCommands ? '' : 'disabled'}>+ Add folder</button>
-                    <button type="button" class="hk-button small quiet" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>Switch</button>
+                    <button type="button" class="hk-button small quiet" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>${session.state === 'working' || session.backgroundTasks?.length ? 'Switch at stop' : 'Switch'}</button>
                 </div>
+                ${session.lacksAfterSwitch?.length ? `
+                    <div class="ag-insp-note warn">Unavailable on ${esc(acc?.name ?? 'this account')}: ${esc(session.lacksAfterSwitch.join(', '))}</div>
+                ` : ''}
             </div>
         `;
     } else if (cardId === 'context') {
@@ -1044,9 +1217,13 @@ function renderInspectorCustomizePopover(state) {
 
 // --- Account & Limits Popover --------------------------------------------------------------------
 
-function renderAccountPopover(session, cli, acc, now, takesCommands) {
+function renderAccountPopover(session, cli, acc, now, takesCommands, hasBg = false) {
     const stale = acc && (now - acc.lastReadAt > 60 * 60_000);
     const windows = acc?.limits?.slice(0, 3) ?? [];
+    const blockImmediate = session.state === 'working' || hasBg;
+    const blockReason = session.state === 'working'
+        ? 'Wait for a stopping point or interrupt first'
+        : 'Stop running background work before handing over to the real CLI';
 
     return `
         <div class="ag-pop-section">
@@ -1102,6 +1279,12 @@ function renderAccountPopover(session, cli, acc, now, takesCommands) {
                     <span class="ag-warn-text">${esc(session.modelChangeNote)}</span>
                 </div>
             ` : ''}
+            ${session.lacksAfterSwitch?.length ? `
+                <div class="ag-pop-fact">
+                    <span class="hk-note ag-warn-text">Missing here</span>
+                    <span class="ag-warn-text">${esc(session.lacksAfterSwitch.join(', '))}</span>
+                </div>
+            ` : ''}
         </div>
 
         <hr class="ag-pop-sep">
@@ -1112,7 +1295,7 @@ function renderAccountPopover(session, cli, acc, now, takesCommands) {
                     ${iconSvg('resume')}
                     Resume here
                 </button>
-            ` : session.state === 'ended' && !session.failedResume && !session.signedOutError ? `
+            ` : session.state === 'stopped-restart' || (session.state === 'ended' && !session.failedResume && !session.signedOutError) ? `
                 <button type="button" class="hk-button small primary" data-act="resume-ended">
                     ${iconSvg('resume')}
                     Resume session
@@ -1120,9 +1303,9 @@ function renderAccountPopover(session, cli, acc, now, takesCommands) {
             ` : `
                 <button type="button" class="hk-button small" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>
                     ${iconSvg('switch-mode')}
-                    ${session.state === 'working' ? 'Switch at next stop…' : 'Switch account…'}
+                    ${blockImmediate ? 'Switch at next stop…' : 'Switch account…'}
                 </button>
-                <button type="button" class="hk-button small" data-act="open-cli" ${session.state === 'working' ? 'disabled title="Wait for a stopping point or interrupt first"' : ''}>
+                <button type="button" class="hk-button small" data-act="open-cli" ${blockImmediate ? `disabled title="${esc(blockReason)}"` : ''}>
                     ${iconSvg('leaves-app')}
                     Open in real CLI
                 </button>
@@ -1133,8 +1316,9 @@ function renderAccountPopover(session, cli, acc, now, takesCommands) {
 
 // --- Session Notices (limits, countdowns, failed resume, terminal handoff) -----------------------
 
-function renderSessionNotices({ session, state, acc, firstReadyOther, countdown, sharedCdCount, stoppedSameAccount, now }) {
+function renderSessionNotices({ session, state, acc, firstReadyOther, firstNonCreditOther, countdown, sharedCdCount, stoppedSameAccount, hasBg, now }) {
     const parts = [];
+    const bgTitle = 'Stop running background work before switching';
 
     if (session.signedOutError) {
         parts.push(`
@@ -1142,6 +1326,26 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, countdown,
                 ${iconSvg('fault')}
                 <span class="hk-notice-text">${esc(session.signedOutError)}</span>
                 <button type="button" class="hk-button small tint" data-action="sign-in-again">Sign in through CLI</button>
+            </div>
+        `);
+    }
+
+    if (session.state === 'stopped-restart') {
+        parts.push(`
+            <div class="hk-notice warn">
+                ${iconSvg('fault')}
+                <span class="hk-notice-text">${esc(session.restartNote || 'Stopped when Agora restarted — queued actions were dropped.')}</span>
+                <button type="button" class="hk-button small primary" data-action="resume-restarted">Resume session</button>
+            </div>
+        `);
+    }
+
+    if (session.state === 'ended' && !session.failedResume && !session.signedOutError) {
+        parts.push(`
+            <div class="hk-notice">
+                ${iconSvg('info')}
+                <span class="hk-notice-text">${esc(session.exitReason || 'This session has ended.')}</span>
+                <button type="button" class="hk-button small primary" data-action="resume-ended">Resume session</button>
             </div>
         `);
     }
@@ -1154,7 +1358,7 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, countdown,
                 <span class="hk-notice-text">
                     <strong>Resume failed on ${esc(acc?.name ?? 'new account')}:</strong> ${esc(session.failedResume.error)}
                 </span>
-                <button type="button" class="hk-button small tint" data-action="switch-back" ${prevAcc?.state === 'ready' ? '' : 'disabled title="Previous account has no room right now"'}>
+                <button type="button" class="hk-button small tint" data-action="switch-back" ${prevAcc?.state === 'ready' || prevAcc?.state === 'on-credits' ? '' : 'disabled title="Previous account has no room right now"'}>
                     Switch back
                 </button>
                 <button type="button" class="hk-button small tint" data-action="start-fresh">Fresh session</button>
@@ -1175,6 +1379,23 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, countdown,
         `);
     }
 
+    if (acc?.state === 'on-credits' && !['ended', 'in-terminal', 'stopped-restart'].includes(session.state)) {
+        const until = acc.creditsUntil ?? acc.limits?.[0]?.resetsAt;
+        parts.push(`
+            <div class="hk-notice warn">
+                ${iconSvg('fault')}
+                <span class="hk-notice-text">
+                    <strong>${esc(acc.name)} is on usage credits</strong>${until ? ` until reset (<span class="hk-figures" data-live-reset="${until}">resets in ${esc(fmtRemaining(until, now))}</span>)` : ''}.
+                </span>
+                ${firstNonCreditOther ? `
+                    <button type="button" class="hk-button small tint" data-action="switch-off-credits" ${hasBg ? `disabled title="${esc(bgTitle)}"` : ''}>Switch to ${esc(firstNonCreditOther.name)}</button>
+                ` : `
+                    <button type="button" class="hk-button small tint" data-act="switch-account">Switch account…</button>
+                `}
+            </div>
+        `);
+    }
+
     if (session.state === 'stopped-limit') {
         if (countdown && !session.exemptFromAutomations) {
             const targetAcc = state.accounts.find(a => a.id === countdown.toAccountId);
@@ -1189,7 +1410,7 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, countdown,
                     </span>
                     <span class="hk-progress halted"><span data-countdown-bar="${esc(countdown.id)}" style="--value: ${progress.toFixed(3)}"></span></span>
                     <button type="button" class="hk-button small tint" data-action="cancel-countdown">Cancel</button>
-                    <button type="button" class="hk-button small primary" data-action="switch-and-continue">Switch now</button>
+                    <button type="button" class="hk-button small primary" data-action="switch-and-continue" ${hasBg ? `disabled title="${esc(bgTitle)}"` : ''}>Switch now</button>
                 </div>
             `);
         } else if (session.continueAtReset) {
@@ -1209,9 +1430,10 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, countdown,
                 <div class="hk-notice warn">
                     ${iconSvg('fault')}
                     <span class="hk-notice-text">
-                        ${esc(session.limitReason || `${acc?.name ?? 'Account'} reached its limit.`)}
+                        ${esc(session.limitReason || `${acc?.name ?? 'Account'} reached its limit.`)}${hasBg ? ' Stop background work to switch.' : ''}
                     </span>
-                    <button type="button" class="hk-button small primary" data-action="switch-and-continue">Switch to ${esc(firstReadyOther.name)}</button>
+                    <button type="button" class="hk-button small primary" data-action="switch-and-continue" ${hasBg ? `disabled title="${esc(bgTitle)}"` : ''}>Switch &amp; continue (${esc(firstReadyOther.name)})</button>
+                    <button type="button" class="hk-button small tint" data-action="switch-only" ${hasBg ? `disabled title="${esc(bgTitle)}"` : ''}>Switch only</button>
                     ${stoppedSameAccount.length > 1 ? `
                         <button type="button" class="hk-button small tint" data-action="switch-all">Switch all (${stoppedSameAccount.length})</button>
                     ` : ''}
@@ -1229,7 +1451,7 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, countdown,
                     <span class="hk-notice-text">
                         Every ${esc(state.clis[session.cli].name)} account is refused. Earliest reset: <strong>${esc(earliest?.name ?? 'account')}</strong> in <span class="hk-figures" data-live-reset="${resetAt}">${esc(fmtRemaining(resetAt, now))}</span>.
                     </span>
-                    <button type="button" class="hk-button small tint" data-action="remind-reset">Remind me</button>
+                    <button type="button" class="hk-button small tint" data-action="remind-reset">${session.remindAtReset ? 'Reminder set' : 'Remind me'}</button>
                     <button type="button" class="hk-button small primary" data-action="queue-continue-reset">Continue at reset</button>
                 </div>
             `);
@@ -1270,10 +1492,11 @@ function summarizeExploreGroup(items) {
     return `Explored ${bits.join(', ')}`;
 }
 
-function renderStreamBody(session, cli, transcript, now) {
+function renderStreamBody(session, cli, transcript, now, takesCommands) {
     const items = session.items ?? [];
     const out = [];
     const isCleanFold = transcript.preset === 'clean' && !transcript.showThinking && !transcript.expandDiffs;
+    const canRewindNow = Boolean(cli.supportsRewind && takesCommands && session.state !== 'working');
 
     // Track diffs seen since the last user prompt so we can show a per-turn changed-files pill.
     let turnDiffs = [];
@@ -1284,7 +1507,7 @@ function renderStreamBody(session, cli, transcript, now) {
 
         if (item.kind === 'user') {
             turnDiffs = [];
-            out.push(renderUserItem(item, cli));
+            out.push(renderUserItem(item, canRewindNow));
             i++;
             continue;
         }
@@ -1354,7 +1577,7 @@ function renderStreamBody(session, cli, transcript, now) {
         }
 
         if (item.kind === 'assistant') {
-            out.push(renderAssistantItem(item, cli, transcript, turnDiffs));
+            out.push(renderAssistantItem(item, canRewindNow, transcript, turnDiffs));
             turnDiffs = [];
             i++;
             continue;
@@ -1380,7 +1603,7 @@ function renderStreamBody(session, cli, transcript, now) {
     return out.filter(Boolean).join('');
 }
 
-function renderUserItem(item, cli) {
+function renderUserItem(item, canRewindNow) {
     return `
         <article class="ag-msg ag-msg-user" data-user-msg-id="${esc(item.id)}">
             <div class="ag-user-card">
@@ -1398,7 +1621,7 @@ function renderUserItem(item, cli) {
                     ${iconSvg('content')}
                     Copy
                 </button>
-                ${cli.supportsRewind && item.rewindable ? `
+                ${canRewindNow && item.rewindable ? `
                     <button type="button" class="ag-inline-act" data-rewind-to="${esc(item.id)}">
                         ${iconSvg('reset')}
                         Rewind here
@@ -1409,7 +1632,7 @@ function renderUserItem(item, cli) {
     `;
 }
 
-function renderAssistantItem(item, cli, transcript, turnDiffs = []) {
+function renderAssistantItem(item, canRewindNow, transcript, turnDiffs = []) {
     const tok = item.turnTokens;
     const totalAdded = turnDiffs.reduce((a, d) => a + (d.added || 0), 0);
     const totalRemoved = turnDiffs.reduce((a, d) => a + (d.removed || 0), 0);
@@ -1439,7 +1662,7 @@ function renderAssistantItem(item, cli, transcript, turnDiffs = []) {
                     ${iconSvg('content')}
                     Copy
                 </button>
-                ${cli.supportsRewind && item.rewindable ? `
+                ${canRewindNow && item.rewindable ? `
                     <button type="button" class="ag-inline-act" data-rewind-to="${esc(item.id)}">
                         ${iconSvg('reset')}
                         Rewind here
@@ -1456,6 +1679,29 @@ function renderDiffItem(item, transcript) {
     const shownLines = showAll ? item.lines : item.lines.slice(0, 12);
     const rawDiff = item.lines.join('\n');
 
+    let oldLn = 1;
+    let newLn = 1;
+    const formattedLines = shownLines.map(line => {
+        const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+        if (hunk) {
+            oldLn = Number(hunk[1]);
+            newLn = Number(hunk[2]);
+            return `<span class="ag-diff-line hunk"><span class="ag-diff-ln" aria-hidden="true">··</span>${esc(line)}</span>`;
+        }
+        if (line.startsWith('+')) {
+            const ln = String(newLn++).padStart(3, ' ');
+            return `<span class="ag-diff-line add"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
+        }
+        if (line.startsWith('-')) {
+            const ln = String(oldLn++).padStart(3, ' ');
+            return `<span class="ag-diff-line del"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
+        }
+        const ln = String(newLn).padStart(3, ' ');
+        oldLn++;
+        newLn++;
+        return `<span class="ag-diff-line "><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
+    }).join('\n');
+
     return `
         <div class="ag-diff-card" data-diff-card="${esc(item.id)}">
             <div class="ag-diff-head">
@@ -1467,11 +1713,7 @@ function renderDiffItem(item, transcript) {
                 <button type="button" class="ag-micro-pill" data-copy-text="${esc(item.file)}" title="Copy file path">Path</button>
                 <button type="button" class="ag-micro-pill" data-copy-text="${esc(rawDiff)}" title="Copy diff">Copy</button>
             </div>
-            <pre class="ag-diff-body">${shownLines.map((line, idx) => {
-                const cls = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : '';
-                const ln = cls === 'hunk' ? '··' : String(idx + 1).padStart(2, ' ');
-                return `<span class="ag-diff-line ${cls}"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
-            }).join('\n')}</pre>
+            <pre class="ag-diff-body">${formattedLines}</pre>
             ${item.lines.length > 12 && !transcript.expandDiffs && transcript.preset !== 'raw' ? `
                 <button type="button" class="ag-diff-more" data-toggle-diff="${esc(item.id)}">
                     ${showAll ? 'Show less' : `Show all ${item.lines.length} lines`}
@@ -1588,12 +1830,17 @@ function renderSingleWorkItem(item, transcript) {
     }
 
     if (item.kind === 'switch') {
+        const meta = [
+            fmtClock(item.time),
+            item.automatic ? 'Automatic' : null,
+            item.reason || null,
+        ].filter(Boolean).join(' · ');
         return `
             <div class="ag-divider-event ag-divider-switch">
                 <span class="ag-divider-line"></span>
-                <span class="ag-divider-text">
+                <span class="ag-divider-text" title="${esc(meta)}">
                     ${iconSvg('switch-mode')}
-                    Switched ${esc(item.from)} → ${esc(item.to)} · ${esc(fmtClock(item.time))}
+                    Switched ${esc(item.from)} → ${esc(item.to)} · ${esc(meta)}
                 </span>
                 <span class="ag-divider-line"></span>
             </div>
@@ -1682,24 +1929,38 @@ function renderSingleWorkItem(item, transcript) {
 function buildSuggestHtml(draft, session, cli, acc) {
     const commands = acc?.offer.commands ?? [];
     const files = session.filesInFolder ?? [];
-    const slashMatch = draft.startsWith('/') ? draft.split(/\s/)[0].toLowerCase() : null;
-    if (slashMatch) {
-        const matches = commands.filter(c => c.name.toLowerCase().startsWith(slashMatch));
-        return `
-            <div class="ag-composer-suggest" role="listbox" aria-label="Slash commands and skills">
-                ${matches.length ? matches.map(c => `
-                    <button type="button" class="ag-suggest-row" data-pick-command="${esc(c.name)}">
-                        <span class="ag-mono">${esc(c.name)}</span>
-                        <span class="hk-note">${esc(c.desc)}</span>
-                    </button>
-                `).join('') : `
+    if (draft.startsWith('/')) {
+        const typingCmd = /^\/[^\s]*$/.test(draft);
+        const cmdToken = draft.split(/\s/)[0].toLowerCase();
+        if (typingCmd) {
+            const matches = commands.filter(c => c.name.toLowerCase().startsWith(cmdToken));
+            return `
+                <div class="ag-composer-suggest" role="listbox" aria-label="Slash commands and skills">
+                    ${matches.length ? matches.map(c => `
+                        <button type="button" class="ag-suggest-row" data-pick-command="${esc(c.name)}">
+                            <span class="ag-mono">${esc(c.name)}</span>
+                            <span class="hk-note">${esc(c.desc)}</span>
+                        </button>
+                    `).join('') : `
+                        <div class="ag-suggest-warn">
+                            ${iconSvg('fault')}
+                            <span><strong>${esc(cmdToken)}</strong> is not available in structured mode. Use <strong>Open in real CLI</strong> from the session menu.</span>
+                        </div>
+                    `}
+                </div>
+            `;
+        }
+        const known = commands.some(c => c.name.toLowerCase() === cmdToken);
+        if (!known) {
+            return `
+                <div class="ag-composer-suggest" role="alert">
                     <div class="ag-suggest-warn">
                         ${iconSvg('fault')}
-                        <span><strong>${esc(slashMatch)}</strong> is not available in structured mode. Use <strong>Open in real CLI</strong> from the session menu.</span>
+                        <span><strong>${esc(cmdToken)}</strong> is not available in structured mode. Use <strong>Open in real CLI</strong> from the session menu.</span>
                     </div>
-                `}
-            </div>
-        `;
+                </div>
+            `;
+        }
     }
     const atMatch = /(?:^|\s)@([^\s]*)$/.exec(draft);
     if (atMatch) {
@@ -2011,20 +2272,28 @@ function wireInspectorResizer(host, store) {
             latest = clampInspectorWidth(bodyRight - ev.clientX);
             applyWidth(latest);
         };
-        const onUp = () => {
+        let finished = false;
+        const cleanupResize = (commit) => {
+            if (finished) return;
+            finished = true;
+            activeSessionCleanups.delete(cancelResize);
             handle.classList.remove('is-dragging');
             shell.classList.remove('is-resizing-inspector');
             win.removeEventListener('pointermove', onMove);
             win.removeEventListener('pointerup', onUp);
-            win.removeEventListener('pointercancel', onUp);
-            if (moved && latest !== initial) {
+            win.removeEventListener('pointercancel', onCancel);
+            if (commit && moved && latest !== initial) {
                 store.update(s => { s.ui.inspectorWidth = latest; });
             }
         };
+        const onUp = () => cleanupResize(true);
+        const onCancel = () => cleanupResize(false);
+        const cancelResize = () => cleanupResize(false);
 
+        activeSessionCleanups.add(cancelResize);
         win.addEventListener('pointermove', onMove);
         win.addEventListener('pointerup', onUp);
-        win.addEventListener('pointercancel', onUp);
+        win.addEventListener('pointercancel', onCancel);
     });
 }
 
@@ -2116,7 +2385,24 @@ function wireInspectorCardReorder(host, paneId, store) {
                 }
             };
 
+            let finished = false;
+            const cleanupOnly = () => {
+                if (finished) return;
+                finished = true;
+                activeSessionCleanups.delete(cleanupOnly);
+                win.removeEventListener('pointermove', onMove);
+                win.removeEventListener('pointerup', onUp);
+                win.removeEventListener('pointercancel', onCancel);
+                win.removeEventListener('keydown', onKey);
+                clone?.remove();
+                card.classList.remove('ag-flip-placeholder');
+                doc.body.classList.remove('ag-flip-reordering');
+            };
+
             const finish = cancelled => {
+                if (finished) return;
+                finished = true;
+                activeSessionCleanups.delete(cleanupOnly);
                 win.removeEventListener('pointermove', onMove);
                 win.removeEventListener('pointerup', onUp);
                 win.removeEventListener('pointercancel', onCancel);
@@ -2161,6 +2447,7 @@ function wireInspectorCardReorder(host, paneId, store) {
                 }
             };
 
+            activeSessionCleanups.add(cleanupOnly);
             win.addEventListener('pointermove', onMove, { passive: false });
             win.addEventListener('pointerup', onUp);
             win.addEventListener('pointercancel', onCancel);
@@ -2172,7 +2459,7 @@ function wireInspectorCardReorder(host, paneId, store) {
 function wireSessionViewEvents(host, session, store, actions, ctx) {
     const {
         paneId, idAccountPop, idTitlePop, idInspCustomize, idModelPop, idModeMenu,
-        onInteract, onClosePane, onToggleMaximize, onDockBack,
+        onInteract, onClosePane, onToggleMaximize, onDockBack, signal,
     } = ctx;
 
     const accountPop = host.querySelector(`#${CSS.escape(idAccountPop)}`);
@@ -2297,6 +2584,10 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     };
 
     const doOpenCli = () => {
+        if (session.backgroundTasks?.length > 0) {
+            say('Stop running background work before handing over to the real CLI');
+            return;
+        }
         closeAllPops();
         store.update(s => {
             const target = s.sessions.find(x => x.id === session.id);
@@ -2311,15 +2602,25 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         say('Handed session over to your default terminal');
     };
 
-    const doResumeHere = () => {
-        closeAllPops();
+    const completeResumeHere = () => {
         store.update(s => {
             const target = s.sessions.find(x => x.id === session.id);
             if (!target) return;
             target.state = 'idle';
             target.terminalStillRunning = false;
+            target.restartNote = null;
+            target.exitReason = null;
         });
         say('Session resumed inside Agora');
+    };
+
+    const doResumeHere = () => {
+        closeAllPops();
+        if (session.state === 'in-terminal' && session.terminalStillRunning) {
+            openTerminalResumeWarning(host.ownerDocument, completeResumeHere);
+            return;
+        }
+        completeResumeHere();
     };
 
     host.addEventListener('click', e => {
@@ -2502,9 +2803,10 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                     const target = s.sessions.find(x => x.id === session.id);
                     if (!target?.queuedMessage) return;
                     const text = target.queuedMessage.text;
+                    const targetCli = s.clis[target.cli];
                     target.queuedMessage = null;
                     for (const it of target.items) if (it.streaming) it.streaming = false;
-                    target.items.push({ id: `u-${Date.now()}`, kind: 'user', time: Date.now(), text, rewindable: true });
+                    target.items.push({ id: `u-${Date.now()}`, kind: 'user', time: Date.now(), text, rewindable: Boolean(targetCli?.supportsRewind) });
                     target.updatedAt = Date.now();
                     target.activeStepStartedAt = Date.now();
                 });
@@ -2526,8 +2828,12 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         if (noticeBtn) {
             const act = noticeBtn.dataset.action;
             const state = store.get();
-            const firstReady = state.accounts.find(a => a.cli === session.cli && a.id !== session.accountId && a.state === 'ready');
+            const other = state.accounts.filter(a => a.cli === session.cli && a.id !== session.accountId);
+            const firstReady = other.find(a => a.state === 'ready') ?? other.find(a => a.state === 'on-credits');
+            const firstNonCredit = other.find(a => a.state === 'ready');
             if (act === 'switch-and-continue' && firstReady) actions.switchSession(session.id, firstReady.id, true);
+            else if (act === 'switch-only' && firstReady) actions.switchSession(session.id, firstReady.id, false);
+            else if (act === 'switch-off-credits' && firstNonCredit) actions.switchSession(session.id, firstNonCredit.id, false);
             else if (act === 'switch-all' && firstReady) actions.switchAll(session.accountId, firstReady.id);
             else if (act === 'cancel-countdown') {
                 store.update(s => {
@@ -2549,14 +2855,22 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 });
                 say('Cancelled Continue at reset');
             } else if (act === 'remind-reset') {
-                say('Reminder set for when the earliest account resets');
+                let on = false;
+                store.update(s => {
+                    const target = s.sessions.find(x => x.id === session.id);
+                    if (target) {
+                        target.remindAtReset = !target.remindAtReset;
+                        on = target.remindAtReset;
+                    }
+                });
+                say(on ? 'Reminder set for when the earliest account resets' : 'Reset reminder cancelled');
             } else if (act === 'cancel-next-stop') {
                 store.update(s => {
                     const target = s.sessions.find(x => x.id === session.id);
                     if (target) target.switchAtNextStop = null;
                 });
                 say('Cancelled queued switch');
-            } else if (act === 'resume-here') {
+            } else if (act === 'resume-here' || act === 'resume-restarted' || act === 'resume-ended') {
                 doResumeHere();
             } else if (act === 'open-cli') {
                 doOpenCli();
@@ -2568,10 +2882,19 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 store.update(s => {
                     const acc = s.accounts.find(a => a.id === session.accountId);
                     if (acc) acc.state = 'ready';
-                    const target = s.sessions.find(x => x.id === session.id);
-                    if (target) { target.signedOutError = null; target.state = 'idle'; }
+                    const loginCheck = s.healthChecks.find(h => h.id === 'h-logins');
+                    if (loginCheck && !s.accounts.some(a => a.state === 'signed-out')) {
+                        loginCheck.status = 'ok';
+                        loginCheck.detail = `All ${s.accounts.length} accounts signed in`;
+                    }
+                    for (const sess of s.sessions) {
+                        if (sess.accountId === session.accountId && sess.signedOutError) {
+                            sess.signedOutError = null;
+                            sess.state = 'idle';
+                        }
+                    }
                 });
-                say('CLI sign-in finished; session is ready again');
+                say('CLI sign-in finished; affected sessions are ready again');
             }
             return;
         }
@@ -2678,16 +3001,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const rewindBtn = e.target.closest('[data-rewind-to]');
         if (rewindBtn) {
             const msgId = rewindBtn.dataset.rewindTo;
-            store.update(s => {
-                const target = s.sessions.find(x => x.id === session.id);
-                if (!target) return;
-                const idx = target.items.findIndex(x => x.id === msgId);
-                if (idx >= 0) target.items = target.items.slice(0, idx + 1);
-                target.state = 'idle';
-                target.waitingKind = null;
-                target.updatedAt = Date.now();
-            });
-            say('Rewound session to that point');
+            openRewindDialog(host.ownerDocument, session, msgId, store);
             return;
         }
 
@@ -2725,7 +3039,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 refreshSuggest();
             }
         }
-    });
+    }, { signal });
 
     // Inspector card visibility checkboxes.
     for (const cb of host.querySelectorAll('[data-insp-visible]')) {
@@ -2964,14 +3278,31 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const files = attachmentsOf(session.id).filter(a => a.kind === 'file').map(a => a.label);
         const images = attachmentsOf(session.id).filter(a => a.kind === 'image').map(a => a.label);
         if (!text && !images.length) return;
+
+        // Refuse slash commands not reported by this account's CLI offer (§6.3).
+        if (text.startsWith('/')) {
+            const cmdToken = text.split(/\s/)[0].toLowerCase();
+            const stNow = store.get();
+            const curSess = stNow.sessions.find(x => x.id === session.id) ?? session;
+            const curAcc = stNow.accounts.find(a => a.id === curSess.accountId);
+            const known = (curAcc?.offer.commands ?? []).some(c => c.name.toLowerCase() === cmdToken);
+            if (!known) {
+                say(`${cmdToken} is not available in structured mode — use Open in real CLI`);
+                return;
+            }
+        }
+
         composerDrafts.set(session.id, '');
         composerAttachments.set(session.id, []);
         scrollStateByPane.set(paneId, { sessionId: session.id, atBottom: true, scrollTop: 9e9 });
+        let wasWorking = false;
         store.update(s => {
             const target = s.sessions.find(x => x.id === session.id);
             if (!target) return;
-            if (target.state === 'working') {
-                target.queuedMessage = { text, createdAt: Date.now() };
+            const targetCli = s.clis[target.cli];
+            wasWorking = target.state === 'working';
+            if (wasWorking) {
+                target.queuedMessage = { id: `q-${Date.now()}`, text, queuedAt: Date.now() };
             } else {
                 target.items.push({
                     id: `u-${Date.now()}`,
@@ -2980,7 +3311,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                     text: text || '(image attached)',
                     files: files.length ? files : undefined,
                     images: images.length ? images : undefined,
-                    rewindable: true,
+                    rewindable: Boolean(targetCli?.supportsRewind),
                 });
                 target.state = 'working';
                 target.activeStepStartedAt = Date.now();
@@ -2988,7 +3319,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 target.updatedAt = Date.now();
             }
         });
-        say(session.state === 'working' ? 'Message queued for next stopping point' : 'Message sent');
+        say(wasWorking ? 'Message queued for next stopping point' : 'Message sent');
     };
 
     inputEl?.addEventListener('input', () => {
@@ -3019,12 +3350,12 @@ export function tickLiveCountdowns(root, store) {
     }
     for (const cd of state.countdowns) {
         if (!cd.active) continue;
-        const secEl = root.querySelector(`[data-countdown-sec="${CSS.escape(cd.id)}"]`);
-        if (secEl) secEl.textContent = fmtRemaining(cd.endsAt, now);
-        const barEl = root.querySelector(`[data-countdown-bar="${CSS.escape(cd.id)}"]`);
-        if (barEl) {
-            const remMs = Math.max(0, cd.endsAt - now);
-            const prog = Math.max(0, Math.min(1, 1 - remMs / cd.durationMs));
+        for (const secEl of root.querySelectorAll(`[data-countdown-sec="${CSS.escape(cd.id)}"]`)) {
+            secEl.textContent = fmtRemaining(cd.endsAt, now);
+        }
+        const remMs = Math.max(0, cd.endsAt - now);
+        const prog = Math.max(0, Math.min(1, 1 - remMs / cd.durationMs));
+        for (const barEl of root.querySelectorAll(`[data-countdown-bar="${CSS.escape(cd.id)}"]`)) {
             barEl.style.setProperty('--value', prog.toFixed(3));
         }
     }

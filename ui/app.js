@@ -7,19 +7,22 @@ import './house-kit/marker.js';
 import './house-kit/scrollbar.js';
 import './house-kit/tooltip.js';
 import './house-kit/topbar.js';
-import { motionStore, themeStore } from './house-kit/theme.js';
+import { chosenPreset, motionStore, paint, paletteOf, setMotion, themeStore } from './house-kit/theme.js';
 import { placeOfStep, settle, startPlaces, stepTo } from './house-kit/places.js';
 import { say, topLayer } from './house-kit/layers.js';
 import { createStore, isPrototype } from './data.js';
-import { esc, normalizeTranscript, TRANSCRIPT_PRESETS } from './format.js';
+import { esc, isLiveSession, normalizeTranscript, TRANSCRIPT_PRESETS } from './format.js';
 import { renderProtoBar } from './proto/bar.js';
 import { openNewSectionDialog, openNextScreenNote, openQuickJump, openQuitDialog, openShortcutsDialog, renderShell } from './shell.js';
 import { renderSessionsScreen } from './screens/sessions.js';
 import { isInspectorOpenForPane, openSessionFind, pruneFindHighlights, startSessionRename, tickLiveCountdowns, withPreservedPopover } from './session-view.js';
 import { applyLayoutPreset, clickSessionInList, countPanes, findPaneById, listOccupiedPanes, listPanes, openSessionInLayout, removeSessionFromLayout } from './workspace.js';
 
-themeStore('agora');
-motionStore('agora');
+const themes = themeStore('agora');
+const activePreset = chosenPreset(themes.load());
+paint(paletteOf(activePreset.background, activePreset.accent));
+const motion = motionStore('agora').load();
+setMotion(motion.level, motion.off);
 startPlaces('agora');
 
 const store = createStore();
@@ -139,7 +142,7 @@ const actions = {
         }
         settle(0);
     },
-    renameSession(sessionId, newTitle) {
+    renameSession(sessionId, newTitle, ui = null) {
         const clean = String(newTitle ?? '').trim();
         if (!clean) return;
         store.update(s => {
@@ -148,9 +151,9 @@ const actions = {
             sess.title = clean;
             sess.updatedAt = Date.now();
         });
-        say('Session renamed');
+        (ui?.say ?? say)('Session renamed');
     },
-    togglePinSession(sessionId) {
+    togglePinSession(sessionId, ui = null) {
         let pinned = false;
         store.update(s => {
             const sess = s.sessions.find(x => x.id === sessionId);
@@ -158,9 +161,9 @@ const actions = {
             sess.pinned = !sess.pinned;
             pinned = sess.pinned;
         });
-        say(pinned ? 'Pinned session to top' : 'Unpinned session');
+        (ui?.say ?? say)(pinned ? 'Pinned session to top' : 'Unpinned session');
     },
-    toggleUnreadSession(sessionId) {
+    toggleUnreadSession(sessionId, ui = null) {
         let unread = false;
         store.update(s => {
             const sess = s.sessions.find(x => x.id === sessionId);
@@ -168,9 +171,9 @@ const actions = {
             sess.unread = !sess.unread;
             unread = sess.unread;
         });
-        say(unread ? 'Marked as unread' : 'Marked as read');
+        (ui?.say ?? say)(unread ? 'Marked as unread' : 'Marked as read');
     },
-    moveSessionToSection(sessionId, sectionId) {
+    moveSessionToSection(sessionId, sectionId, ui = null) {
         let secName = null;
         store.update(s => {
             const sess = s.sessions.find(x => x.id === sessionId);
@@ -180,12 +183,12 @@ const actions = {
                 secName = s.ui.customSections.find(sec => sec.id === sectionId)?.name ?? null;
             }
         });
-        say(secName ? `Moved to "${secName}"` : 'Removed from custom section');
+        (ui?.say ?? say)(secName ? `Moved to "${secName}"` : 'Removed from custom section');
     },
     promptNewSection(sessionId = null) {
         openNewSectionDialog(appEl, sessionId);
     },
-    createSection(name, assignSessionId = null) {
+    createSection(name, assignSessionId = null, ui = null) {
         const clean = String(name ?? '').trim();
         if (!clean) return;
         store.update(s => {
@@ -197,7 +200,7 @@ const actions = {
                 if (sess) sess.sectionId = id;
             }
         });
-        say(`Created section "${clean}"`);
+        (ui?.say ?? say)(`Created section "${clean}"`);
     },
     deleteSection(sectionId) {
         let removedName = '';
@@ -212,7 +215,7 @@ const actions = {
         });
         if (removedName) say(`Deleted section "${removedName}" (sessions kept)`);
     },
-    forkSession(sessionId) {
+    forkSession(sessionId, ui = null) {
         let newId = null;
         store.update(s => {
             const idx = s.sessions.findIndex(x => x.id === sessionId);
@@ -243,9 +246,9 @@ const actions = {
             s.ui.layout = res.layout;
             if (res.paneId) lastInteractedPaneId = res.paneId;
         });
-        if (newId) say('Forked session as a copy');
+        if (newId) (ui?.say ?? say)('Forked session as a copy');
     },
-    endSession(sessionId) {
+    endSession(sessionId, ui = null) {
         const win = popoutWindows.get(sessionId);
         if (win && !win.closed) {
             try { win.close(); } catch { /* ignore */ }
@@ -261,6 +264,7 @@ const actions = {
             sess.switchAtNextStop = null;
             sess.continueAtReset = null;
             sess.failedResume = null;
+            sess.signedOutError = null;
             sess.backgroundTasks = [];
             sess.unread = false;
             sess.updatedAt = Date.now();
@@ -271,7 +275,7 @@ const actions = {
                 s.ui.maximizedPaneId = null;
             }
         });
-        say('Session ended');
+        (ui?.say ?? say)('Session ended');
     },
     toggleInspector(paneId) {
         if (!paneId) return;
@@ -288,7 +292,7 @@ const actions = {
         store.update(s => {
             const popped = new Set(s.ui.poppedOutIds);
             const availableIds = s.sessions
-                .filter(x => (x.state !== 'ended' || x.failedResume) && !popped.has(x.id))
+                .filter(x => isLiveSession(x) && !popped.has(x.id))
                 .map(x => x.id);
             s.ui.maximizedPaneId = null;
             s.ui.layout = applyLayoutPreset(s.ui.layout, preset, availableIds);
@@ -344,65 +348,185 @@ const actions = {
             ? 'Session returned to the Sessions list (workspace already has 4 panes)'
             : 'Session docked back into workspace');
     },
-    switchSession(sessionId, toAccountId, sendContinue) {
+    switchSession(sessionId, toAccountId, sendContinue, opts = {}) {
+        const notify = opts.say ?? say;
+        const automatic = Boolean(opts.automatic);
         const prevState = store.get();
+        const prevSess = prevState.sessions.find(x => x.id === sessionId);
         const targetAcc = prevState.accounts.find(a => a.id === toAccountId);
+        if (!prevSess || !targetAcc) return;
+        if (prevSess.backgroundTasks?.length > 0) {
+            notify('Stop running background work before switching accounts');
+            return;
+        }
+        if (targetAcc.state === 'refused' || targetAcc.state === 'signed-out') {
+            notify(`${targetAcc.name} cannot accept switches right now`);
+            return;
+        }
+        if (automatic && (targetAcc.state === 'on-credits' || !targetAcc.offer.models.some(m => m.id === prevSess.model))) {
+            return;
+        }
         store.update(s => {
             const sess = s.sessions.find(x => x.id === sessionId);
-            if (!sess || !targetAcc) return;
+            const toAcc = s.accounts.find(a => a.id === toAccountId);
+            if (!sess || !toAcc) return;
             const fromAcc = s.accounts.find(a => a.id === sess.accountId);
+            const now = Date.now();
+            const wasLimit = sess.state === 'stopped-limit';
+            const reasonKey = wasLimit ? 'limit' : 'owner';
+
+            // Model fallback when the target account's offer lacks the session's model (§7.2).
+            let fallbackNote = null;
+            const targetModels = toAcc.offer.models ?? [];
+            if (targetModels.length && !targetModels.some(m => m.id === sess.model)) {
+                const oldLabel = fromAcc?.offer.models?.find(m => m.id === sess.model)?.label ?? sess.model;
+                const fallback = targetModels[0];
+                sess.model = fallback.id;
+                sess.modelChangedByCli = true;
+                fallbackNote = `${oldLabel} unavailable on ${toAcc.name}, fell back to ${fallback.label}`;
+                sess.modelChangeNote = fallbackNote;
+                if (Array.isArray(fallback.efforts) && fallback.efforts.length && !fallback.efforts.includes(sess.effort)) {
+                    sess.effort = fallback.efforts[fallback.efforts.length - 1];
+                }
+            } else {
+                sess.modelChangedByCli = false;
+                sess.modelChangeNote = null;
+            }
+
+            // Record skills the new account lacks compared to the old account (§7.2).
+            const targetSkills = new Set(toAcc.offer.skills ?? []);
+            sess.lacksAfterSwitch = (fromAcc?.offer.skills ?? [])
+                .filter(sk => !targetSkills.has(sk))
+                .map(sk => `Skill /${sk}`);
+
             sess.previousAccounts.push({
                 accountId: sess.accountId,
-                from: sess.updatedAt - 20 * 60_000,
-                to: Date.now(),
-                reason: sess.state === 'stopped-limit' ? 'limit' : 'owner',
-                automatic: false,
+                from: sess.updatedAt,
+                to: now,
+                reason: reasonKey,
+                automatic,
             });
             sess.accountId = toAccountId;
             sess.state = sendContinue ? 'working' : 'idle';
+            if (sendContinue) {
+                sess.activeStepStartedAt = now;
+                sess.activeStepLabel = `Continuing on ${toAcc.name}`;
+            }
+            sess.waitingKind = null;
             sess.countdownId = null;
             sess.continueAtReset = null;
+            sess.switchAtNextStop = null;
             sess.failedResume = null;
-            sess.updatedAt = Date.now();
+            sess.signedOutError = null;
+            sess.limitReason = null;
+            sess.remindAtReset = false;
+            sess.updatedAt = now;
+            const reasonText = opts.reason ?? (
+                automatic
+                    ? 'Automatic switch at limit'
+                    : wasLimit
+                        ? (sendContinue ? 'Stopped at limit (switched and continued)' : 'Stopped at limit (switched only)')
+                        : 'Switched by owner'
+            ) + (fallbackNote ? ` (${fallbackNote})` : '');
             sess.items.push({
-                id: `sw-${Date.now()}`,
+                id: `sw-${now}`,
                 kind: 'switch',
-                time: Date.now(),
+                time: now,
                 from: fromAcc?.name ?? 'Previous',
-                to: targetAcc.name,
-                reason: sendContinue ? 'Switched and continued' : 'Switched by owner',
-                automatic: false,
+                to: toAcc.name,
+                reason: reasonText,
+                automatic,
             });
         });
-        say(sendContinue ? `Switched to ${targetAcc?.name ?? 'account'} and sent Continue` : `Switched to ${targetAcc?.name ?? 'account'}`);
+        notify(sendContinue ? `Switched to ${targetAcc.name} and sent Continue` : `Switched to ${targetAcc.name}`);
     },
-    switchAll(fromAccountId, toAccountId) {
+    switchAll(fromAccountId, toAccountId, opts = {}) {
+        const notify = opts.say ?? say;
+        const automatic = Boolean(opts.automatic);
+        const countdownId = opts.countdownId ?? null;
         const targetAcc = store.get().accounts.find(a => a.id === toAccountId);
+        if (!targetAcc || targetAcc.state === 'refused' || targetAcc.state === 'signed-out') return;
+        if (automatic && targetAcc.state === 'on-credits') return;
         let moved = 0;
         store.update(s => {
+            const now = Date.now();
             for (const cd of s.countdowns) {
-                if (cd.fromAccountId === fromAccountId) cd.active = false;
+                if (cd.fromAccountId === fromAccountId && (!countdownId || cd.id === countdownId)) {
+                    cd.active = false;
+                }
             }
             const fromAcc = s.accounts.find(a => a.id === fromAccountId);
+            const toAcc = s.accounts.find(a => a.id === toAccountId);
+            if (!toAcc) return;
+            const targetModels = toAcc.offer.models ?? [];
+            const targetSkills = new Set(toAcc.offer.skills ?? []);
+
             for (const sess of s.sessions) {
                 if (sess.state !== 'stopped-limit' || sess.accountId !== fromAccountId) continue;
+                if (sess.backgroundTasks?.length > 0 || sess.queuedMessage) continue;
+                if (automatic) {
+                    if (sess.exemptFromAutomations) continue;
+                    if (countdownId && sess.countdownId !== countdownId) continue;
+                    if (targetModels.length && !targetModels.some(m => m.id === sess.model)) continue;
+                }
+
+                let fallbackNote = null;
+                if (targetModels.length && !targetModels.some(m => m.id === sess.model)) {
+                    const oldLabel = fromAcc?.offer.models?.find(m => m.id === sess.model)?.label ?? sess.model;
+                    const fallback = targetModels[0];
+                    sess.model = fallback.id;
+                    sess.modelChangedByCli = true;
+                    fallbackNote = `${oldLabel} unavailable on ${toAcc.name}, fell back to ${fallback.label}`;
+                    sess.modelChangeNote = fallbackNote;
+                    if (Array.isArray(fallback.efforts) && fallback.efforts.length && !fallback.efforts.includes(sess.effort)) {
+                        sess.effort = fallback.efforts[fallback.efforts.length - 1];
+                    }
+                } else {
+                    sess.modelChangedByCli = false;
+                    sess.modelChangeNote = null;
+                }
+
+                sess.lacksAfterSwitch = (fromAcc?.offer.skills ?? [])
+                    .filter(sk => !targetSkills.has(sk))
+                    .map(sk => `Skill /${sk}`);
+
+                sess.previousAccounts.push({
+                    accountId: sess.accountId,
+                    from: sess.updatedAt,
+                    to: now,
+                    reason: 'limit',
+                    automatic,
+                });
                 sess.accountId = toAccountId;
                 sess.state = 'working';
+                sess.activeStepStartedAt = now;
+                sess.activeStepLabel = `Continuing on ${toAcc.name}`;
                 sess.countdownId = null;
-                sess.updatedAt = Date.now();
+                sess.continueAtReset = null;
+                sess.switchAtNextStop = null;
+                sess.limitReason = null;
+                sess.remindAtReset = false;
+                sess.updatedAt = now;
                 sess.items.push({
-                    id: `sw-${Date.now()}-${moved}`,
+                    id: `sw-${now}-${moved}`,
                     kind: 'switch',
-                    time: Date.now(),
+                    time: now,
                     from: fromAcc?.name ?? 'Previous',
-                    to: targetAcc?.name ?? 'Next',
-                    reason: 'Switched all stopped sessions at limit',
-                    automatic: false,
+                    to: toAcc.name,
+                    reason: (automatic ? 'Automatic switch at limit' : 'Switched all stopped sessions at limit')
+                        + (fallbackNote ? ` (${fallbackNote})` : ''),
+                    automatic,
                 });
                 moved++;
             }
         });
-        say(`Switched ${moved} stopped ${moved === 1 ? 'session' : 'sessions'} to ${targetAcc?.name ?? 'account'} and continued`);
+        if (moved > 0) {
+            notify(
+                automatic
+                    ? `Automatically switched ${moved} stopped ${moved === 1 ? 'session' : 'sessions'} to ${targetAcc.name} and continued`
+                    : `Switched ${moved} stopped ${moved === 1 ? 'session' : 'sessions'} to ${targetAcc.name} and continued`
+            );
+        }
     },
     refreshLimits() {
         store.update(s => {
@@ -584,7 +708,8 @@ window.addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
 
     if (mod && !e.shiftKey && !e.altKey && key === 'b') {
-        if (store.get().ui.route !== 'sessions') return;
+        const st = store.get();
+        if (st.ui.route !== 'sessions' || st.ui.protoScenario === 'empty' || topLayer()) return;
         e.preventDefault();
         actions.toggleDrawer();
         return;
@@ -648,20 +773,25 @@ window.addEventListener('keydown', e => {
     }
 });
 
-// Live 1-second ticker for clock-anchored countdowns and auto-switch completions.
+// Live 1-second ticker for clock-anchored countdowns (and prototype auto-switch completions).
 setInterval(() => {
-    const state = store.get();
-    const now = Date.now();
-    let expiredCd = null;
-    for (const cd of state.countdowns) {
-        if (cd.active && cd.endsAt <= now) {
-            expiredCd = cd;
-            break;
+    if (isPrototype) {
+        const state = store.get();
+        const now = Date.now();
+        let expiredCd = null;
+        for (const cd of state.countdowns) {
+            if (cd.active && cd.endsAt <= now) {
+                expiredCd = cd;
+                break;
+            }
         }
-    }
-    if (expiredCd) {
-        actions.switchAll(expiredCd.fromAccountId, expiredCd.toAccountId);
-        return;
+        if (expiredCd) {
+            actions.switchAll(expiredCd.fromAccountId, expiredCd.toAccountId, {
+                automatic: true,
+                countdownId: expiredCd.id,
+            });
+            return;
+        }
     }
     tickLiveCountdowns(appEl, store);
 }, 1000);

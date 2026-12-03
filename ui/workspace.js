@@ -179,9 +179,9 @@ export function applyLayoutPreset(root, preset, availableIds = []) {
     }
     if (preset === '4-grid') {
         return makeSplit(
-            'row',
-            makeSplit('col', makePane(pick(0)), makePane(pick(2))),
-            makeSplit('col', makePane(pick(1)), makePane(pick(3))),
+            'col',
+            makeSplit('row', makePane(pick(0)), makePane(pick(1))),
+            makeSplit('row', makePane(pick(2)), makePane(pick(3))),
         );
     }
     return root;

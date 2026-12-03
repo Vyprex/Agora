@@ -1734,12 +1734,6 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
         padding: 0 7px;
         margin-right: 2px;
     }
-    .ag-stream {
-        padding: 16px 14px 22px;
-    }
-    .ag-composer-wrap {
-        padding: 6px 12px 10px;
-    }
 }
 
 /* Account, Title & Inspector Customize popovers */
@@ -2888,7 +2882,7 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
     border: 0;
     background: transparent;
     color: var(--text);
-    font: var(--weight-body) var(--type-small)/1.2 var(--font);
+    font: var(--weight-regular) var(--type-small)/1.2 var(--font);
     outline: none;
 }
 
@@ -3171,9 +3165,10 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
     line-height: 1.35;
 }
 
-h2.ag-md-h { font-size: 16px; }
-h3.ag-md-h { font-size: 15px; }
-h4.ag-md-h { font-size: var(--type-body); color: var(--text-muted); }
+.ag-md-h1 { font-size: 16px; }
+.ag-md-h2 { font-size: 15px; }
+.ag-md-h3 { font-size: var(--type-body); }
+.ag-md-h4 { font-size: var(--type-secondary); color: var(--text-muted); }
 
 .ag-md-list,
 .ag-md-ol {
@@ -3279,6 +3274,9 @@ h4.ag-md-h { font-size: var(--type-body); color: var(--text-muted); }
 }
 
 .ag-micro-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     padding: 2px 7px;
     border: 1px solid var(--hairline);
     border-radius: var(--radius-pill);
@@ -3292,6 +3290,12 @@ h4.ag-md-h { font-size: var(--type-body); color: var(--text-muted); }
 .ag-micro-pill:hover {
     background: var(--hover);
     color: var(--text);
+}
+
+.ag-micro-pill .hk-icon {
+    width: 12px;
+    height: 12px;
+    flex: none;
 }
 
 .ag-md-code-pre {
@@ -3797,6 +3801,46 @@ h4.ag-md-h { font-size: var(--type-body); color: var(--text-muted); }
     background: var(--bg);
 }
 
+@container ag-session (max-width: 460px) {
+    .ag-stream {
+        padding: 16px 14px 22px;
+    }
+    .ag-composer-wrap {
+        padding: 6px 12px 10px;
+    }
+}
+
+[data-motion="off"] .ag-bg-pulse,
+[data-motion="off"] .ag-working-dots span,
+[data-motion="off"] .ag-jump-target,
+[data-motion="off"] .is-jump-target {
+    animation: none !important;
+}
+
+[data-motion="off"] .ag-drawer-wrap,
+[data-motion="off"] .ag-drawer,
+[data-motion="off"] .ag-edge-reveal-zone,
+[data-motion="off"] .ag-edge-reveal-btn,
+[data-motion="off"] .ag-canvas-footprint {
+    transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="fast"]):not([data-motion="normal"]):not([data-motion="slow"]) .ag-bg-pulse,
+    :root:not([data-motion="fast"]):not([data-motion="normal"]):not([data-motion="slow"]) .ag-working-dots span,
+    :root:not([data-motion="fast"]):not([data-motion="normal"]):not([data-motion="slow"]) .ag-jump-target,
+    :root:not([data-motion="fast"]):not([data-motion="normal"]):not([data-motion="slow"]) .is-jump-target {
+        animation: none !important;
+    }
+    :root:not([data-motion="fast"]):not([data-motion="normal"]):not([data-motion="slow"]) .ag-drawer-wrap,
+    :root:not([data-motion="fast"]):not([data-motion="normal"]):not([data-motion="slow"]) .ag-drawer,
+    :root:not([data-motion="fast"]):not([data-motion="normal"]):not([data-motion="slow"]) .ag-edge-reveal-zone,
+    :root:not([data-motion="fast"]):not([data-motion="normal"]):not([data-motion="slow"]) .ag-edge-reveal-btn,
+    :root:not([data-motion="fast"]):not([data-motion="normal"]):not([data-motion="slow"]) .ag-canvas-footprint {
+        transition: none !important;
+    }
+}
+
 .ag-composer-inner {
     position: relative;
     max-width: 740px;
@@ -3959,9 +4003,13 @@ h4.ag-md-h { font-size: var(--type-body); color: var(--text-muted); }
     border-radius: 7px;
     background: transparent;
     color: var(--text-muted);
-    font: var(--weight-body) var(--type-small)/1 var(--font);
+    font: var(--weight-regular) var(--type-small)/1 var(--font);
     cursor: pointer;
     white-space: nowrap;
+}
+
+.ag-quiet-select > span {
+    text-box: trim-both cap alphabetic;
 }
 
 .ag-quiet-select:hover:not(:disabled) {

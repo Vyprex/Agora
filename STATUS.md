@@ -2,19 +2,20 @@
 
 ## Now
 
-**Round:** Part 1 — Screen 1 (owner gave `go` on two-commit audit cleanup; bigger Screen 1 item after).
-**Build:** none yet (part 2); prototype on `http://127.0.0.1:5179/index.html` (`5eccb61`), checks green (`tokens` 60/60, `align` 197/197).
-**Done this session:** Answered house-kit question, got `go` on two-commit cleanup, mapped all Commit 1 (23) & Commit 2 (13) edits.
-**Commit 1 (Core bugs & Screen 1 spec gaps — build next):**
-- *Core:* `sessions.js` (capture scroll/focus before `innerHTML`, mount layout DOM before `renderSessionView`, validate drop `sid`, `blur`+re-render drag/resize cleanup); `session-view.js` (replace `host` click listener, pop-out `say`/dialogs, `querySelectorAll` countdowns, `@@ -old +new @@` diff lines, close slash picker after space & block unknown `/cmd`, gate `rewindable`); `popout.js` (local `say`/dialogs, `setMotion`); `workspace.js` (row-major `4-grid` for `Alt+4`); `app.js` (`Ctrl+B` `topLayer()`, `setMotion`, `isPrototype` timer, `switchAll`/`switchSession` full rules, live-list `signedOutError`/`stopped-restart`); `reorder.js` (`dataset.motion === 'off'`); `markdown.js` (`h3..h6`, slot links, `#` comments, unclosed fences); `agora.css` (`--weight-regular`, move `@container <=460px` below base, `.ag-micro-pill` `inline-flex`, reduced-motion, `.ag-md-h`).
-- *Spec & data:* `session-view.js` (Rewind Files/Conversation/Both + `takesCommands`, *Switch only*, *Resume here* terminal warning, `lacksAfterSwitch` & switch reason/automatic, multi-task bg pill & block Switch/Real CLI, `on-credits`/`stopped-restart`/exit notices, §11.3 notifications & `remind-reset`); `format.js` (`signedOutError`/`stopped-restart`/`on-credits`, `collectNeedsAttention` `'overview'`); `proto/data.js` (fresh `Date.now()`, `s-auth-refactor` 2 switches/`added: 8`/2 bg tasks, Sonnet auto-switches, `acc-agy-main` `on-credits`, `stopped-restart` session, unify `queuedMessage`, drop `verbosity`/old text); `proto/bar.js` (tray dot via `collectNeedsAttention`, dynamic `all-refused`, `error` stops all Work + `h-logins` warn, `empty` automations off, tray `on-credits`).
-**Commit 2 (House-kit alignment, layout & a11y — after Commit 1):**
-- `shell.js` (`chooseFrom` in `mountShell`, `tabindex="-1"`, `.hk-in-layer`); `sessions.js` (drawer `keydown` skips inner buttons, context menu on `layers.js`, collapsed drawer `inert`+focus, keyboard resizers, Delete section undo toast, `<hk-segmented>` in Customize); `session-view.js` (keyboard inspector resizer, drop `class="hk-switch"`, `.hk-menu-item`, End session confirm dialog, clamp Effort flyout, Wrap `aria-pressed`, diff unfold `.is-jump-target`); `proto/bar.js` (move `.ag-proto-pill` off Send); `agora.css` (`:focus-within`, resizer focus, narrow header/notice wrap, Find/`.ag-diff-ln` contrast, replace `#a78bfa`, drop `.hk-*` restyling & `.hk-scroll` misuse, dead CSS, jump-diff & wrap-active).
-**In flight:** None (clean working tree). **Left on disk:** detached prototype server on `http://127.0.0.1:5179/index.html`.
-**Exact next step:** Implement & verify Commit 1 (core + spec), commit & push; then Commit 2 (kit + layout + a11y), verify (`tokens.mjs`, `align.mjs`, Chrome), commit & push.
+**Round:** Part 1 — Screen 1 (Commit 1 of 2-commit audit cleanup landed; Commit 2 next, then bigger Screen 1 item).
+**Build:** none yet (part 2); prototype on `http://127.0.0.1:5179/index.html`, checks green (`tokens` 60/60, `align` 204/204).
+**Done this session:** Implemented and verified Commit 1 (core bugs, Screen 1 spec gaps, and prototype data/scenario alignment across 12 UI modules), pushed to `main`.
+**Commit 2 (House-kit alignment, layout & a11y — build next):**
+- `ui/shell.js` (`chooseFrom` in `mountShell`, `tabindex="-1"`, `.hk-in-layer`);
+- `ui/screens/sessions.js` (drawer `keydown` skips inner buttons, context menu on `layers.js`, collapsed drawer `inert`+focus, keyboard resizers, Delete section undo toast, `<hk-segmented>` in Customize);
+- `ui/session-view.js` (keyboard inspector resizer, drop `class="hk-switch"`, `.hk-menu-item`, End session confirm dialog, clamp Effort flyout, Wrap `aria-pressed`, diff unfold `.is-jump-target`);
+- `ui/proto/bar.js` (move `.ag-proto-pill` off Send);
+- `ui/agora.css` (`:focus-within`, resizer focus, narrow header/notice wrap, Find/`.ag-diff-ln` contrast, replace `#a78bfa`, drop `.hk-*` restyling & `.hk-scroll` misuse, dead CSS, jump-diff & wrap-active).
+**In flight:** None (clean working tree after Commit 1 push). **Left on disk:** detached prototype server on `http://127.0.0.1:5179/index.html`.
+**Exact next step:** Implement Commit 2 (read files targeted by edit, not all at once to keep context lean), verify (`tokens.mjs`, `align.mjs`, headless Chrome interactive check on Commit 1 + Commit 2), commit & push, then hand over numbered test steps to the owner.
 **Not yet confirmed by the owner:**
 1. Screen 1 audit cleanup (Commit 1 + Commit 2) in browser; then bigger Screen 1 item & sign-off.
-**Waiting on the owner:** `/clear`, then `go` (context passed 150k — handed over per rule 11 before edits).
+**Waiting on the owner:** `/clear`, then `go` (context passed 150k — handed over per rule 11 after Commit 1).
 **Part 1 in `agy`:** Playwright reach check is provisional until Claude in `house-style` reruns it.
 **Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header, Top bar drawer toggle (`After nav`), blue drop-insertion lines, visible Inspector `↑/↓` card buttons, per-session transcript controls in Title menu.
 **Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav`, `2×2 grid`, `/4` cap, no pane focus, Find in header & accounts-only tray settled):

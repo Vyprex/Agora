@@ -4,18 +4,17 @@
 
 import { iconSvg } from '../house-kit/icons.js';
 import { close, say } from '../house-kit/layers.js';
-import { esc, fmtPercent, fmtRemaining } from '../format.js';
+import { accountStatusText, collectNeedsAttention, esc } from '../format.js';
 
 export function renderProtoBar(host, store, actions) {
     const state = store.get();
-    const anyAccountIssue = state.ui.protoScenario !== 'empty'
-        && state.accounts.some(a => a.state !== 'ready');
+    const hasAttention = collectNeedsAttention(state).length > 0;
     const collapsed = state.ui.protoBarCollapsed;
 
     if (collapsed) {
         host.innerHTML = `
             <button type="button" class="ag-proto-pill" id="proto-expand-btn" data-proto title="Show prototype controls">
-                <span class="ag-tray-dot ${anyAccountIssue ? 'warn' : ''}" aria-hidden="true"></span>
+                <span class="ag-tray-dot ${hasAttention ? 'warn' : ''}" aria-hidden="true"></span>
                 <span>Prototype</span>
             </button>
         `;
@@ -41,7 +40,7 @@ export function renderProtoBar(host, store, actions) {
 
             <div class="ag-proto-end">
                 <button type="button" class="hk-button small quiet" data-menu="proto-tray-popover" id="proto-tray-btn">
-                    <span class="ag-tray-dot ${anyAccountIssue ? 'warn' : ''}" aria-hidden="true"></span>
+                    <span class="ag-tray-dot ${hasAttention ? 'warn' : ''}" aria-hidden="true"></span>
                     Tray preview
                 </button>
                 <button type="button" class="hk-button small quiet" id="proto-reset-btn">
@@ -80,31 +79,50 @@ function applyScenario(store, scenario) {
     store.reset();
     store.update(s => {
         s.ui.protoScenario = scenario;
-        if (scenario === 'all-refused') {
-            for (const acc of s.accounts) {
+        if (scenario === 'empty') {
+            for (const cd of s.countdowns) cd.active = false;
+        } else if (scenario === 'all-refused') {
+            const baseNow = Date.now();
+            const offsets = [96, 124, 82, 135];
+            s.accounts.forEach((acc, idx) => {
                 acc.state = 'refused';
-                acc.refusedUntil = Date.now() + 96 * 60_000;
+                acc.creditsUntil = null;
+                acc.refusedUntil = baseNow + (offsets[idx] ?? 96) * 60_000;
                 if (acc.limits[0]) {
                     acc.limits[0].used = 1.0;
                     acc.limits[0].state = 'refused';
                     acc.limits[0].resetsAt = acc.refusedUntil;
                 }
-            }
+            });
             for (const cd of s.countdowns) cd.active = false;
             const target = s.sessions.find(x => x.id === 's-sync-engine');
             if (target) {
                 target.countdownId = null;
-                target.limitReason = 'Every Claude Code account is refused — earliest reset in 1 h 36 m';
+                target.continueAtReset = null;
+                target.limitReason = null;
             }
             s.ui.layout = { type: 'pane', id: 'pane-1', sessionId: 's-sync-engine' };
         } else if (scenario === 'error') {
             const work = s.accounts.find(a => a.id === 'acc-claude-work');
             if (work) work.state = 'signed-out';
-            const sync = s.sessions.find(x => x.id === 's-sync-engine');
-            if (sync) {
-                sync.state = 'ended';
-                sync.countdownId = null;
-                sync.signedOutError = 'Claude Code reported no active login on Work. Sign in again through the CLI.';
+            const loginCheck = s.healthChecks.find(h => h.id === 'h-logins');
+            if (loginCheck) {
+                loginCheck.status = 'warn';
+                loginCheck.detail = 'Claude Code / Work is signed out — sign in again through the CLI';
+            }
+            for (const cd of s.countdowns) {
+                if (cd.fromAccountId === 'acc-claude-work') cd.active = false;
+            }
+            for (const sess of s.sessions) {
+                if (sess.accountId === 'acc-claude-work' && sess.state !== 'ended') {
+                    sess.state = 'ended';
+                    sess.waitingKind = null;
+                    sess.countdownId = null;
+                    sess.continueAtReset = null;
+                    sess.switchAtNextStop = null;
+                    sess.backgroundTasks = [];
+                    sess.signedOutError = 'Claude Code reported no active login on Work. Sign in again through the CLI.';
+                }
             }
             s.ui.layout = { type: 'pane', id: 'pane-1', sessionId: 's-sync-engine' };
         }
@@ -123,13 +141,8 @@ function drawTrayMenu(popover, store, actions) {
         : `
             <div class="ag-tray-section">Accounts</div>
             ${state.accounts.map(acc => {
-                const primary = acc.limits[0];
                 const cliName = state.clis[acc.cli].name;
-                const statusText = acc.state === 'signed-out'
-                    ? 'Signed out'
-                    : primary
-                        ? `${fmtPercent(primary.used)} · resets in ${fmtRemaining(primary.resetsAt, now)}`
-                        : 'Ready';
+                const statusText = accountStatusText(acc, now);
                 return `
                     <button type="button" class="ag-tray-account" data-tray-route="overview">
                         <span>${esc(cliName)} · ${esc(acc.name)}</span>

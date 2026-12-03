@@ -205,6 +205,25 @@ export function fmtRemaining(targetTs, now = Date.now()) {
     return remHr ? `${days} d ${remHr} h` : `${days} d`;
 }
 
+export function isLiveSession(session) {
+    return session.state !== 'ended' || Boolean(session.failedResume) || Boolean(session.signedOutError);
+}
+
+export function accountStatusText(acc, now = Date.now()) {
+    if (!acc) return 'Unknown';
+    if (acc.state === 'signed-out') return 'Signed out';
+    const primary = acc.limits?.[0];
+    if (acc.state === 'on-credits') {
+        const until = acc.creditsUntil ?? primary?.resetsAt;
+        return until ? `On credits · resets in ${fmtRemaining(until, now)}` : 'On credits';
+    }
+    if (acc.state === 'refused') {
+        const until = acc.refusedUntil ?? primary?.resetsAt;
+        return until ? `Refused · resets in ${fmtRemaining(until, now)}` : 'Refused';
+    }
+    return primary ? `${fmtPercent(primary.used)} · resets in ${fmtRemaining(primary.resetsAt, now)}` : 'Ready';
+}
+
 export function stateLabel(session) {
     switch (session.state) {
         case 'starting': return 'Starting';
@@ -214,13 +233,13 @@ export function stateLabel(session) {
         case 'stopped-limit': return 'Stopped at limit';
         case 'in-terminal': return 'In the terminal';
         case 'stopped-restart': return 'Stopped by restart';
-        case 'ended': return session.failedResume ? 'Resume failed' : 'Ended';
+        case 'ended': return session.signedOutError ? 'Signed out' : session.failedResume ? 'Resume failed' : 'Ended';
         default: return session.state;
     }
 }
 
 export function stateTone(session) {
-    if (session.state === 'waiting' || session.state === 'stopped-limit' || session.state === 'stopped-restart' || session.failedResume) return 'warn';
+    if (session.state === 'waiting' || session.state === 'stopped-limit' || session.state === 'stopped-restart' || session.failedResume || session.signedOutError) return 'warn';
     if (session.state === 'working') return 'active';
     if (session.state === 'in-terminal') return 'muted';
     if (session.state === 'ended') return 'faint';
@@ -255,6 +274,16 @@ export function collectNeedsAttention(state) {
                 actionLabel: 'Open',
                 time: s.updatedAt,
             });
+        } else if (s.state === 'stopped-restart') {
+            items.push({
+                id: `need-${s.id}`,
+                kind: 'stopped-restart',
+                sessionId: s.id,
+                title: s.title,
+                detail: 'Stopped when Agora restarted',
+                actionLabel: 'Open',
+                time: s.updatedAt,
+            });
         } else if (s.failedResume) {
             items.push({
                 id: `need-${s.id}`,
@@ -273,10 +302,10 @@ export function collectNeedsAttention(state) {
             items.push({
                 id: `need-${acc.id}`,
                 kind: 'signed-out',
-                route: 'accounts',
+                route: 'overview',
                 title: `${state.clis[acc.cli].name} · ${acc.name}`,
                 detail: 'Signed out — sign in again through the CLI',
-                actionLabel: 'Accounts',
+                actionLabel: 'Overview',
                 time: acc.lastReadAt,
             });
         }

@@ -4,7 +4,9 @@
 const cleanupTimers = new WeakMap();
 
 export function isReducedMotion() {
-    if (document.documentElement.dataset.motion === 'reduced') return true;
+    const mode = document.documentElement.dataset.motion;
+    if (mode === 'off' || mode === 'reduced') return true;
+    if (mode === 'fast' || mode === 'normal' || mode === 'slow') return false;
     return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 }
 

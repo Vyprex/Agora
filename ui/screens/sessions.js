@@ -4,9 +4,9 @@
 
 import { iconSvg } from '../house-kit/icons.js';
 import { close, say } from '../house-kit/layers.js';
-import { collectNeedsAttention, esc, fmtRemaining, stateTone } from '../format.js';
+import { collectNeedsAttention, esc, fmtRemaining, isLiveSession, stateTone } from '../format.js';
 import { findPointerReorderTarget, flipAnimate, getLayoutVerticalBounds, isReducedMotion } from '../reorder.js';
-import { renderSessionView } from '../session-view.js';
+import { capturePaneState, renderSessionView, restorePaneFocus } from '../session-view.js';
 import {
     allowedSplitZones,
     canvasZoneForPoint,
@@ -34,6 +34,19 @@ let savedDrawerScrollTop = 0;
 let pendingFocusSelector = null;
 let openContextMenuEl = null;
 let cleanupContextMenuListeners = null;
+const activeInteractionCleanups = new Set();
+
+function cancelActiveInteractions() {
+    for (const fn of [...activeInteractionCleanups]) {
+        activeInteractionCleanups.delete(fn);
+        try { fn(); } catch { /* ignore */ }
+    }
+}
+
+window.addEventListener('blur', () => {
+    cancelActiveInteractions();
+    endDrag(document);
+});
 
 const CANVAS_ZONE_LABELS = {
     'top-left': 'Top-left',
@@ -128,10 +141,6 @@ function sortByGroupOrder(items, orderIds) {
     });
 }
 
-function isLiveSession(session) {
-    return session.state !== 'ended' || Boolean(session.failedResume);
-}
-
 function filteredLiveSessions(state) {
     const cli = state.ui.sessionCliFilter;
     return state.sessions.filter(s => isLiveSession(s) && (cli === 'all' || s.cli === cli));
@@ -143,6 +152,8 @@ function shortAttentionTag(session, activeCountdowns, now) {
     if (session.continueAtReset) return fmtRemaining(session.continueAtReset.resetsAt, now);
     if (session.state === 'waiting') return session.waitingKind === 'permission' ? 'Permission' : 'Question';
     if (session.state === 'stopped-limit') return 'Limit';
+    if (session.state === 'stopped-restart') return 'Restarted';
+    if (session.signedOutError) return 'Signed out';
     if (session.failedResume) return 'Failed';
     return '';
 }
@@ -221,7 +232,7 @@ function buildDrawerGroups(state, list) {
         const working = [];
         const ready = [];
         for (const s of rest) {
-            if (s.state === 'waiting' || s.state === 'stopped-limit' || s.failedResume) needs.push(s);
+            if (s.state === 'waiting' || s.state === 'stopped-limit' || s.state === 'stopped-restart' || s.failedResume || s.signedOutError) needs.push(s);
             else if (s.state === 'working' || s.state === 'starting') working.push(s);
             else ready.push(s);
         }
@@ -267,9 +278,11 @@ function buildDrawerGroups(state, list) {
 }
 
 export function renderSessionsScreen(container, store, actions) {
+    cancelActiveInteractions();
     closeRowContextMenu();
     const prevDrawerList = container.querySelector('.ag-drawer-list');
     if (prevDrawerList) savedDrawerScrollTop = prevDrawerList.scrollTop;
+    const savedPaneFocus = capturePaneState(container);
 
     const state = store.get();
     if (state.ui.protoScenario === 'empty') {
@@ -366,6 +379,8 @@ export function renderSessionsScreen(container, store, actions) {
         const sel = pendingFocusSelector;
         pendingFocusSelector = null;
         requestAnimationFrame(() => container.querySelector(sel)?.focus());
+    } else if (savedPaneFocus) {
+        restorePaneFocus(container, savedPaneFocus);
     }
 }
 
@@ -726,7 +741,7 @@ function naturalGroupKeyForSession(session, state) {
     if (state.ui.drawerGrouping === 'project') {
         return `proj:${session.repoLabel || 'Other'}`;
     }
-    if (session.state === 'waiting' || session.state === 'stopped-limit' || session.failedResume) {
+    if (session.state === 'waiting' || session.state === 'stopped-limit' || session.state === 'stopped-restart' || session.failedResume || session.signedOutError) {
         return 'status:needs';
     }
     if (session.state === 'working' || session.state === 'starting') {
@@ -802,7 +817,24 @@ function wireDrawerGroupReorder(container, store) {
                 }
             };
 
+            let finished = false;
+            const cleanupOnly = () => {
+                if (finished) return;
+                finished = true;
+                activeInteractionCleanups.delete(cleanupOnly);
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+                window.removeEventListener('pointercancel', onCancel);
+                window.removeEventListener('keydown', onKey);
+                clone?.remove();
+                groupEl.classList.remove('ag-flip-placeholder');
+                document.body.classList.remove('ag-flip-reordering');
+            };
+
             const finish = cancelled => {
+                if (finished) return;
+                finished = true;
+                activeInteractionCleanups.delete(cleanupOnly);
                 window.removeEventListener('pointermove', onMove);
                 window.removeEventListener('pointerup', onUp);
                 window.removeEventListener('pointercancel', onCancel);
@@ -848,6 +880,7 @@ function wireDrawerGroupReorder(container, store) {
                 }
             };
 
+            activeInteractionCleanups.add(cleanupOnly);
             window.addEventListener('pointermove', onMove, { passive: false });
             window.addEventListener('pointerup', onUp);
             window.addEventListener('pointercancel', onCancel);
@@ -1093,7 +1126,26 @@ function wireDrawerRowPointerDrag(container, store, actions, groups) {
                 }
             };
 
+            let finished = false;
+            const cleanupOnly = () => {
+                if (finished) return;
+                finished = true;
+                activeInteractionCleanups.delete(cleanupOnly);
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+                window.removeEventListener('pointercancel', onCancel);
+                window.removeEventListener('keydown', onKey);
+                leaveCanvasMode();
+                clearDrawerDropMarks(container);
+                clone?.remove();
+                row.classList.remove('ag-flip-placeholder');
+                document.body.classList.remove('ag-flip-reordering');
+            };
+
             const finish = cancelled => {
+                if (finished) return;
+                finished = true;
+                activeInteractionCleanups.delete(cleanupOnly);
                 window.removeEventListener('pointermove', onMove);
                 window.removeEventListener('pointerup', onUp);
                 window.removeEventListener('pointercancel', onCancel);
@@ -1205,6 +1257,7 @@ function wireDrawerRowPointerDrag(container, store, actions, groups) {
                 }
             };
 
+            activeInteractionCleanups.add(cleanupOnly);
             window.addEventListener('pointermove', onMove, { passive: false });
             window.addEventListener('pointerup', onUp);
             window.addEventListener('pointercancel', onCancel);
@@ -1460,20 +1513,28 @@ function wireDrawerResizer(container, store) {
             latest = clampDrawerWidth(ev.clientX - wsLeft);
             ws.style.setProperty('--ag-drawer-w', `${latest}px`);
         };
-        const onUp = () => {
+        let finished = false;
+        const cleanupResize = (commit) => {
+            if (finished) return;
+            finished = true;
+            activeInteractionCleanups.delete(cancelResize);
             handle.classList.remove('is-dragging');
             ws.classList.remove('is-resizing-drawer');
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
-            window.removeEventListener('pointercancel', onUp);
-            if (moved && latest !== initial) {
+            window.removeEventListener('pointercancel', onCancel);
+            if (commit && moved && latest !== initial) {
                 store.update(s => { s.ui.drawerWidth = latest; });
             }
         };
+        const onUp = () => cleanupResize(true);
+        const onCancel = () => cleanupResize(false);
+        const cancelResize = () => cleanupResize(false);
 
+        activeInteractionCleanups.add(cancelResize);
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
-        window.addEventListener('pointercancel', onUp);
+        window.addEventListener('pointercancel', onCancel);
     });
 }
 
@@ -1515,7 +1576,7 @@ function wireCanvasDropLayer(container, store, actions) {
         const zone = footprint.dataset.zone || canvasZoneForPoint(layer.getBoundingClientRect(), e.clientX, e.clientY);
         const sid = activeDrag.sessionId || e.dataTransfer.getData('text/plain');
         endDrag(container);
-        if (!sid) return;
+        if (!sid || !store.get().sessions.some(x => x.id === sid)) return;
 
         if (store.get().ui.poppedOutIds.includes(sid)) {
             actions.dockBackSession(sid);
@@ -1562,11 +1623,14 @@ function renderWorkspaceCanvas(canvasEl, store, actions, slotCount) {
 
     canvasEl.innerHTML = '';
     const rootNode = maxPane ? maxPane : layout;
+    const deferredMounts = [];
     const dom = buildNodeElement(rootNode, store, actions, {
         slotCount,
         isMaximized: Boolean(maxPane),
+        deferredMounts,
     });
     canvasEl.appendChild(dom);
+    for (const mountFn of deferredMounts) mountFn();
 }
 
 function buildNodeElement(node, store, actions, ctx) {
@@ -1634,19 +1698,27 @@ function wireSplitter(divider, splitEl, node, store, actions) {
             latestRatio = clampRatio(raw);
             applySplitGrid(splitEl, node.dir, latestRatio);
         };
-        const onUp = () => {
+        let finished = false;
+        const cleanupSplit = (commit) => {
+            if (finished) return;
+            finished = true;
+            activeInteractionCleanups.delete(cancelSplit);
             divider.classList.remove('is-dragging');
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
-            window.removeEventListener('pointercancel', onUp);
-            if (moved && latestRatio !== initialRatio) {
+            window.removeEventListener('pointercancel', onCancel);
+            if (commit && moved && latestRatio !== initialRatio) {
                 store.update(s => { s.ui.layout = setSplitRatio(s.ui.layout, node.id, latestRatio); });
             }
         };
+        const onUp = () => cleanupSplit(true);
+        const onCancel = () => cleanupSplit(false);
+        const cancelSplit = () => cleanupSplit(false);
 
+        activeInteractionCleanups.add(cancelSplit);
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
-        window.addEventListener('pointercancel', onUp);
+        window.addEventListener('pointercancel', onCancel);
     });
 }
 
@@ -1694,39 +1766,43 @@ function buildPaneElement(pane, store, actions, ctx) {
     wrap.append(host, overlay);
 
     if (session) {
-        renderSessionView(host, session, store, actions, {
-            paneId: pane.id,
-            paneCount: ctx.slotCount,
-            isMaximized: ctx.isMaximized,
-            isPopout: false,
-            onInteract: () => actions.notePaneInteraction(pane.id),
-            onClosePane: () => {
-                store.update(s => {
-                    s.ui.layout = clearPaneSession(s.ui.layout, pane.id);
-                    if (s.ui.maximizedPaneId === pane.id) s.ui.maximizedPaneId = null;
-                });
-                say('Pane cleared — session keeps running in the Sessions list');
-            },
-            onToggleMaximize: () => {
-                store.update(s => {
-                    s.ui.maximizedPaneId = s.ui.maximizedPaneId === pane.id ? null : pane.id;
-                });
-            },
-        });
-    }
+        const mountSession = () => {
+            renderSessionView(host, session, store, actions, {
+                paneId: pane.id,
+                paneCount: ctx.slotCount,
+                isMaximized: ctx.isMaximized,
+                isPopout: false,
+                onInteract: () => actions.notePaneInteraction(pane.id),
+                onClosePane: () => {
+                    store.update(s => {
+                        s.ui.layout = clearPaneSession(s.ui.layout, pane.id);
+                        if (s.ui.maximizedPaneId === pane.id) s.ui.maximizedPaneId = null;
+                    });
+                    say('Pane cleared — session keeps running in the Sessions list');
+                },
+                onToggleMaximize: () => {
+                    store.update(s => {
+                        s.ui.maximizedPaneId = s.ui.maximizedPaneId === pane.id ? null : pane.id;
+                    });
+                },
+            });
 
-    const dragZone = host.querySelector('[data-drag-pane]');
-    dragZone?.addEventListener('dragstart', e => {
-        const sid = dragZone.dataset.dragSession;
-        startSessionDrag(store.get(), sid, pane.id);
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', sid);
-        wrap.classList.add('is-dragging');
-    });
-    dragZone?.addEventListener('dragend', () => {
-        wrap.classList.remove('is-dragging');
-        endDrag(document);
-    });
+            const dragZone = host.querySelector('[data-drag-pane]');
+            dragZone?.addEventListener('dragstart', e => {
+                const sid = dragZone.dataset.dragSession;
+                startSessionDrag(store.get(), sid, pane.id);
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', sid);
+                wrap.classList.add('is-dragging');
+            });
+            dragZone?.addEventListener('dragend', () => {
+                wrap.classList.remove('is-dragging');
+                endDrag(document);
+            });
+        };
+        if (ctx.deferredMounts) ctx.deferredMounts.push(mountSession);
+        else mountSession();
+    }
 
     wirePaneDropTarget(wrap, pane, store, actions, ctx, false);
     return wrap;
@@ -1743,9 +1819,7 @@ function wirePaneDropTarget(wrap, pane, store, actions, ctx, isEmptySlot) {
     };
 
     wrap.addEventListener('dragover', e => {
-        if (activeDrag && activeDrag.kind !== 'session') return;
-        if (activeDrag?.canvasMode) return;
-        if (!activeDrag && !e.dataTransfer.types.includes('text/plain')) return;
+        if (activeDrag?.kind !== 'session' || activeDrag.canvasMode) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
 
@@ -1782,7 +1856,7 @@ function wirePaneDropTarget(wrap, pane, store, actions, ctx, isEmptySlot) {
         const sid = activeDrag?.sessionId || e.dataTransfer.getData('text/plain');
         const wasSelfCenter = activeDrag?.fromPaneId === pane.id && zone === 'center';
         endDrag(document);
-        if (!sid || wasSelfCenter) return;
+        if (!sid || wasSelfCenter || !store.get().sessions.some(x => x.id === sid)) return;
 
         if (store.get().ui.poppedOutIds.includes(sid)) {
             actions.dockBackSession(sid);
