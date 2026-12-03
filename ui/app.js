@@ -12,10 +12,10 @@ import { placeOfStep, settle, startPlaces, stepTo } from './house-kit/places.js'
 import { say, topLayer } from './house-kit/layers.js';
 import { createStore, isPrototype } from './data.js';
 import { renderProtoBar } from './proto/bar.js';
-import { openNextScreenNote, openQuickJump, openQuitDialog, renderShell, syncShellHeader } from './shell.js';
+import { openNewSectionDialog, openNextScreenNote, openQuickJump, openQuitDialog, openShortcutsDialog, renderShell, syncShellHeader } from './shell.js';
 import { renderSessionsScreen } from './screens/sessions.js';
-import { openSessionFind, pruneFindHighlights, tickLiveCountdowns } from './session-view.js';
-import { clickSessionInList, findPaneById, listOccupiedPanes, listPanes, openSessionInLayout, removeSessionFromLayout } from './workspace.js';
+import { isInspectorOpenForPane, openSessionFind, pruneFindHighlights, startSessionRename, tickLiveCountdowns, withPreservedPopover } from './session-view.js';
+import { applyLayoutPreset, clickSessionInList, countPanes, findPaneById, listOccupiedPanes, listPanes, openSessionInLayout, removeSessionFromLayout } from './workspace.js';
 
 themeStore('agora');
 motionStore('agora');
@@ -26,6 +26,27 @@ const appEl = document.getElementById('app');
 const protoHost = document.getElementById('proto-bar-host');
 const popoutWindows = new Map();
 let lastInteractedPaneId = null;
+
+const LAYOUT_LABELS = {
+    '1': 'Single pane',
+    '2-cols': 'Two columns',
+    '2-rows': 'Two rows',
+    '4-grid': '2×2 grid',
+};
+
+function isTypingTarget(el) {
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+
+function getTargetOccupiedPane(st) {
+    const maxPane = st.ui.maximizedPaneId ? findPaneById(st.ui.layout, st.ui.maximizedPaneId) : null;
+    if (maxPane?.sessionId) return maxPane;
+    const lastPane = lastInteractedPaneId ? findPaneById(st.ui.layout, lastInteractedPaneId) : null;
+    if (lastPane?.sessionId) return lastPane;
+    return listOccupiedPanes(st.ui.layout)[0] ?? null;
+}
 
 const validRoutes = new Set(['overview', 'sessions', 'statistics', 'settings']);
 function routeFromHash() {
@@ -72,6 +93,10 @@ const actions = {
             const res = clickSessionInList(s.ui.layout, sessionId);
             s.ui.layout = res.layout;
             if (res.paneId) lastInteractedPaneId = res.paneId;
+            if (res.action !== 'hidden') {
+                const sess = s.sessions.find(x => x.id === sessionId);
+                if (sess) sess.unread = false;
+            }
             actionTaken = res.action;
         });
         if (actionTaken === 'hidden') {
@@ -95,12 +120,175 @@ const actions = {
             const res = openSessionInLayout(s.ui.layout, sessionId);
             s.ui.layout = res.layout;
             if (res.paneId) lastInteractedPaneId = res.paneId;
+            const sess = s.sessions.find(x => x.id === sessionId);
+            if (sess) sess.unread = false;
             actionTaken = res.action;
         });
         if (actionTaken === 'full') {
             say('Workspace is full (4 panes) — drag onto a pane to replace it, or hide one first');
         }
         settle(0);
+    },
+    renameSession(sessionId, newTitle) {
+        const clean = String(newTitle ?? '').trim();
+        if (!clean) return;
+        store.update(s => {
+            const sess = s.sessions.find(x => x.id === sessionId);
+            if (!sess) return;
+            sess.title = clean;
+            sess.updatedAt = Date.now();
+        });
+        say('Session renamed');
+    },
+    togglePinSession(sessionId) {
+        let pinned = false;
+        store.update(s => {
+            const sess = s.sessions.find(x => x.id === sessionId);
+            if (!sess) return;
+            sess.pinned = !sess.pinned;
+            pinned = sess.pinned;
+        });
+        say(pinned ? 'Pinned session to top' : 'Unpinned session');
+    },
+    toggleUnreadSession(sessionId) {
+        let unread = false;
+        store.update(s => {
+            const sess = s.sessions.find(x => x.id === sessionId);
+            if (!sess) return;
+            sess.unread = !sess.unread;
+            unread = sess.unread;
+        });
+        say(unread ? 'Marked as unread' : 'Marked as read');
+    },
+    moveSessionToSection(sessionId, sectionId) {
+        let secName = null;
+        store.update(s => {
+            const sess = s.sessions.find(x => x.id === sessionId);
+            if (!sess) return;
+            sess.sectionId = sectionId || null;
+            if (sectionId) {
+                secName = s.ui.customSections.find(sec => sec.id === sectionId)?.name ?? null;
+            }
+        });
+        say(secName ? `Moved to "${secName}"` : 'Removed from custom section');
+    },
+    promptNewSection(sessionId = null) {
+        openNewSectionDialog(appEl, sessionId);
+    },
+    createSection(name, assignSessionId = null) {
+        const clean = String(name ?? '').trim();
+        if (!clean) return;
+        store.update(s => {
+            const id = `sec-${Date.now()}`;
+            if (!Array.isArray(s.ui.customSections)) s.ui.customSections = [];
+            s.ui.customSections.push({ id, name: clean, collapsed: false });
+            if (assignSessionId) {
+                const sess = s.sessions.find(x => x.id === assignSessionId);
+                if (sess) sess.sectionId = id;
+            }
+        });
+        say(`Created section "${clean}"`);
+    },
+    deleteSection(sectionId) {
+        let removedName = '';
+        store.update(s => {
+            const sec = s.ui.customSections?.find(x => x.id === sectionId);
+            if (!sec) return;
+            removedName = sec.name;
+            s.ui.customSections = s.ui.customSections.filter(x => x.id !== sectionId);
+            for (const sess of s.sessions) {
+                if (sess.sectionId === sectionId) sess.sectionId = null;
+            }
+        });
+        if (removedName) say(`Deleted section "${removedName}" (sessions kept)`);
+    },
+    forkSession(sessionId) {
+        let newId = null;
+        store.update(s => {
+            const idx = s.sessions.findIndex(x => x.id === sessionId);
+            if (idx < 0) return;
+            const orig = s.sessions[idx];
+            newId = `s-fork-${Date.now()}`;
+            const copy = structuredClone(orig);
+            copy.id = newId;
+            copy.title = `${orig.title} (copy)`;
+            copy.state = 'idle';
+            copy.waitingKind = null;
+            copy.countdownId = null;
+            copy.queuedMessage = null;
+            copy.switchAtNextStop = null;
+            copy.continueAtReset = null;
+            copy.failedResume = null;
+            copy.signedOutError = null;
+            copy.backgroundTasks = [];
+            copy.pinned = false;
+            copy.unread = false;
+            copy.updatedAt = Date.now();
+            for (const it of copy.items ?? []) {
+                if (it.streaming) it.streaming = false;
+            }
+            s.sessions.splice(idx + 1, 0, copy);
+            s.ui.maximizedPaneId = null;
+            const res = openSessionInLayout(s.ui.layout, newId);
+            s.ui.layout = res.layout;
+            if (res.paneId) lastInteractedPaneId = res.paneId;
+        });
+        if (newId) say('Forked session as a copy');
+    },
+    endSession(sessionId) {
+        const win = popoutWindows.get(sessionId);
+        if (win && !win.closed) {
+            try { win.close(); } catch { /* ignore */ }
+        }
+        popoutWindows.delete(sessionId);
+        store.update(s => {
+            const sess = s.sessions.find(x => x.id === sessionId);
+            if (!sess) return;
+            sess.state = 'ended';
+            sess.waitingKind = null;
+            sess.countdownId = null;
+            sess.queuedMessage = null;
+            sess.switchAtNextStop = null;
+            sess.continueAtReset = null;
+            sess.failedResume = null;
+            sess.backgroundTasks = [];
+            sess.unread = false;
+            sess.updatedAt = Date.now();
+            s.ui.poppedOutIds = s.ui.poppedOutIds.filter(id => id !== sessionId);
+            s.ui.layout = removeSessionFromLayout(s.ui.layout, sessionId);
+            const panes = listPanes(s.ui.layout);
+            if (s.ui.maximizedPaneId && !panes.some(p => p.id === s.ui.maximizedPaneId)) {
+                s.ui.maximizedPaneId = null;
+            }
+        });
+        say('Session ended');
+    },
+    toggleInspector(paneId) {
+        if (!paneId) return;
+        store.update(s => {
+            if (!s.ui.inspectorOpenByPane) s.ui.inspectorOpenByPane = {};
+            const isPopout = paneId.startsWith('popout-');
+            const slotCount = countPanes(s.ui.layout);
+            const isMax = s.ui.maximizedPaneId === paneId;
+            const currentlyOpen = isInspectorOpenForPane(s, paneId, slotCount, isMax, isPopout);
+            s.ui.inspectorOpenByPane[paneId] = !currentlyOpen;
+        });
+    },
+    applyLayout(preset) {
+        store.update(s => {
+            const popped = new Set(s.ui.poppedOutIds);
+            const availableIds = s.sessions
+                .filter(x => (x.state !== 'ended' || x.failedResume) && !popped.has(x.id))
+                .map(x => x.id);
+            s.ui.maximizedPaneId = null;
+            s.ui.layout = applyLayoutPreset(s.ui.layout, preset, availableIds);
+            const first = listOccupiedPanes(s.ui.layout)[0];
+            if (first) lastInteractedPaneId = first.id;
+        });
+        say(`Layout: ${LAYOUT_LABELS[preset] ?? preset}`);
+    },
+    openShortcuts() {
+        openShortcutsDialog(appEl);
     },
     popOutSession(sessionId) {
         const existing = popoutWindows.get(sessionId);
@@ -116,6 +304,8 @@ const actions = {
         }
         popoutWindows.set(sessionId, win);
         store.update(s => {
+            const sess = s.sessions.find(x => x.id === sessionId);
+            if (sess) sess.unread = false;
             if (!s.ui.poppedOutIds.includes(sessionId)) s.ui.poppedOutIds.push(sessionId);
             s.ui.layout = removeSessionFromLayout(s.ui.layout, sessionId);
             const panes = listPanes(s.ui.layout);
@@ -262,16 +452,18 @@ function renderPlaceholderScreen(mainEl, title, summary) {
 function render() {
     if (isPrototype) renderProtoBar(protoHost, store, actions);
     renderShell(appEl, store, actions, mainEl => {
-        const route = store.get().ui.route;
-        if (route === 'sessions') {
-            renderSessionsScreen(mainEl, store, actions);
-        } else if (route === 'overview') {
-            renderPlaceholderScreen(mainEl, 'Overview', 'Planned for Screen 3 of Part 1: accounts and live limit windows side by side, what needs attention, active sessions glance, folder rules & defaults, and unassigned outside sessions.');
-        } else if (route === 'statistics') {
-            renderPlaceholderScreen(mainEl, 'Statistics', 'Planned for Screen 4 of Part 1: historical usage, cache savings, per-account / per-CLI / per-PC breakdowns, and past session archive.');
-        } else {
-            renderPlaceholderScreen(mainEl, 'Settings', 'Planned for Screen 5 of Part 1: themes & animations, automations & countdowns, notifications, health checks, status-line setup, and sync.');
-        }
+        withPreservedPopover(mainEl, () => {
+            const route = store.get().ui.route;
+            if (route === 'sessions') {
+                renderSessionsScreen(mainEl, store, actions);
+            } else if (route === 'overview') {
+                renderPlaceholderScreen(mainEl, 'Overview', 'Planned for Screen 3 of Part 1: accounts and live limit windows side by side, what needs attention, active sessions glance, folder rules & defaults, and unassigned outside sessions.');
+            } else if (route === 'statistics') {
+                renderPlaceholderScreen(mainEl, 'Statistics', 'Planned for Screen 4 of Part 1: historical usage, cache savings, per-account / per-CLI / per-PC breakdowns, and past session archive.');
+            } else {
+                renderPlaceholderScreen(mainEl, 'Settings', 'Planned for Screen 5 of Part 1: themes & animations, automations & countdowns, notifications, health checks, status-line setup, and sync.');
+            }
+        });
     });
     pruneFindHighlights(document);
 }
@@ -283,38 +475,80 @@ store.update(s => { s.ui.route = routeFromHash(); });
 
 window.addEventListener('popstate', () => {
     const next = routeFromHash();
+    if (next === store.get().ui.route) return;
     store.update(s => { s.ui.route = next; });
     const saved = placeOfStep();
     settle(saved ?? 0);
 });
 
-// Keyboard shortcuts: Ctrl+B toggles the Sessions list; Ctrl+F opens in-session Find; Ctrl+K opens Quick Jump.
+// Keyboard shortcuts: Ctrl+B (drawer), Ctrl+F (find), Ctrl+K (quick jump), Ctrl+I (inspector),
+// Alt+1..4 (layout presets), R/P/U (rename/pin/unread), ? (shortcuts cheat sheet).
 window.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+
+    if (mod && !e.shiftKey && !e.altKey && key === 'b') {
         if (store.get().ui.route !== 'sessions') return;
         e.preventDefault();
         actions.toggleDrawer();
         return;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    if (mod && !e.shiftKey && !e.altKey && key === 'f') {
         const st = store.get();
         if (st.ui.route !== 'sessions' || st.ui.protoScenario === 'empty' || topLayer()) return;
-        const maxPane = st.ui.maximizedPaneId ? findPaneById(st.ui.layout, st.ui.maximizedPaneId) : null;
-        const lastPane = lastInteractedPaneId ? findPaneById(st.ui.layout, lastInteractedPaneId) : null;
-        const target = (maxPane && maxPane.sessionId)
-            ? maxPane
-            : (lastPane && lastPane.sessionId)
-                ? lastPane
-                : listOccupiedPanes(st.ui.layout)[0];
+        const target = getTargetOccupiedPane(st);
         if (!target) return;
         e.preventDefault();
         openSessionFind(appEl, target.id);
         return;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+    if (mod && !e.shiftKey && !e.altKey && key === 'i') {
+        const st = store.get();
+        if (st.ui.route !== 'sessions' || st.ui.protoScenario === 'empty' || topLayer()) return;
+        const target = getTargetOccupiedPane(st);
+        if (!target) return;
+        e.preventDefault();
+        actions.toggleInspector(target.id);
+        return;
+    }
+    if (mod && !e.shiftKey && !e.altKey && key === 'k') {
         if (e.defaultPrevented || topLayer()) return;
         e.preventDefault();
         openQuickJump(appEl, store, actions);
+        return;
+    }
+
+    if (e.altKey && !mod && !e.shiftKey && ['1', '2', '3', '4'].includes(e.key)) {
+        const st = store.get();
+        if (st.ui.route !== 'sessions' || st.ui.protoScenario === 'empty' || topLayer()) return;
+        const map = { '1': '1', '2': '2-cols', '3': '2-rows', '4': '4-grid' };
+        e.preventDefault();
+        actions.applyLayout(map[e.key]);
+        return;
+    }
+
+    if (mod || e.altKey || isTypingTarget(e.target) || topLayer()) return;
+
+    if (e.key === '?') {
+        e.preventDefault();
+        actions.openShortcuts();
+        return;
+    }
+
+    const st = store.get();
+    if (e.shiftKey || st.ui.route !== 'sessions' || st.ui.protoScenario === 'empty') return;
+    const target = getTargetOccupiedPane(st);
+    if (!target) return;
+
+    if (key === 'r') {
+        e.preventDefault();
+        startSessionRename(appEl, target.id);
+    } else if (key === 'p') {
+        e.preventDefault();
+        actions.togglePinSession(target.sessionId);
+    } else if (key === 'u') {
+        e.preventDefault();
+        actions.toggleUnreadSession(target.sessionId);
     }
 });
 

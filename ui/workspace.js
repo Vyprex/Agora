@@ -158,6 +158,35 @@ export function setSplitRatio(root, splitId, ratio) {
     };
 }
 
+/** Builds a clean 1-, 2-, or 4-pane snapped layout preset preserving already-tiled sessions. */
+export function applyLayoutPreset(root, preset, availableIds = []) {
+    const currentIds = listOccupiedPanes(root).map(p => p.sessionId);
+    const pool = [...currentIds];
+    for (const id of availableIds) {
+        if (!pool.includes(id)) pool.push(id);
+    }
+    const pick = idx => pool[idx] ?? null;
+
+    if (preset === '1') {
+        const first = pick(0);
+        return first ? makePane(first) : null;
+    }
+    if (preset === '2-cols') {
+        return makeSplit('row', makePane(pick(0)), makePane(pick(1)));
+    }
+    if (preset === '2-rows') {
+        return makeSplit('col', makePane(pick(0)), makePane(pick(1)));
+    }
+    if (preset === '4-grid') {
+        return makeSplit(
+            'row',
+            makeSplit('col', makePane(pick(0)), makePane(pick(2))),
+            makeSplit('col', makePane(pick(1)), makePane(pick(3))),
+        );
+    }
+    return root;
+}
+
 /**
  * Places a single session into one of the 9 whole-canvas zones (full, 4 halves, 4 corners),
  * leaving unused areas as quiet empty slots ready for future drops.

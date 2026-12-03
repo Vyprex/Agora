@@ -7,8 +7,9 @@ import './house-kit/layers.js';
 import './house-kit/marker.js';
 import './house-kit/scrollbar.js';
 import './house-kit/tooltip.js';
+import { topLayer } from './house-kit/layers.js';
 import { motionStore, themeStore } from './house-kit/theme.js';
-import { openSessionFind, renderSessionView, tickLiveCountdowns } from './session-view.js';
+import { openSessionFind, renderSessionView, startSessionRename, tickLiveCountdowns, withPreservedPopover } from './session-view.js';
 
 themeStore('agora');
 motionStore('agora');
@@ -37,23 +38,51 @@ if (!bridge || !sessionId) {
             return;
         }
         document.title = `${session.title} — Agora`;
-        renderSessionView(host, session, store, actions, {
-            paneId: `popout-${sessionId}`,
-            isPopout: true,
-            onDockBack: () => {
-                actions.dockBackSession(sessionId);
-                window.close();
-            },
+        withPreservedPopover(host, () => {
+            renderSessionView(host, session, store, actions, {
+                paneId: `popout-${sessionId}`,
+                isPopout: true,
+                onDockBack: () => {
+                    actions.dockBackSession(sessionId);
+                    window.close();
+                },
+            });
         });
     };
 
     const unsub = store.subscribe(draw);
     draw();
 
+    const popPaneId = `popout-${sessionId}`;
+    const isTypingTarget = el => {
+        if (!el) return false;
+        const t = el.tagName;
+        return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || el.isContentEditable;
+    };
+
     window.addEventListener('keydown', e => {
-        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        const mod = e.ctrlKey || e.metaKey;
+        const key = e.key.toLowerCase();
+        if (mod && !e.shiftKey && !e.altKey && key === 'f') {
             e.preventDefault();
-            openSessionFind(host, `popout-${sessionId}`);
+            openSessionFind(host, popPaneId);
+            return;
+        }
+        if (mod && !e.shiftKey && !e.altKey && key === 'i') {
+            e.preventDefault();
+            actions.toggleInspector(popPaneId);
+            return;
+        }
+        if (mod || e.altKey || e.shiftKey || isTypingTarget(e.target) || topLayer()) return;
+        if (key === 'r') {
+            e.preventDefault();
+            startSessionRename(host, popPaneId);
+        } else if (key === 'p') {
+            e.preventDefault();
+            actions.togglePinSession(sessionId);
+        } else if (key === 'u') {
+            e.preventDefault();
+            actions.toggleUnreadSession(sessionId);
         }
     });
 

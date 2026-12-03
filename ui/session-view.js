@@ -1,23 +1,114 @@
-// Calm, progressive-disclosure Session View shared across tiled panes and pop-out windows.
-// Identical across CLIs (adapter-lacked controls omitted). Every popover/menu ID is scoped by
-// paneId so up to four tiled panes stay independent without colliding.
+// Polished Session View shared across tiled panes and standalone pop-out windows.
+// Identical across CLIs (adapter-lacked controls omitted). Features inline title rename,
+// unified Title menu with 4 transcript presets + 4 live toggles, collapsible & reorderable
+// right Session Inspector (docked when wide, slide-over when narrow), Full Context Overview,
+// rich Markdown + copyable code blocks, grouped exploratory tool timelines, per-turn
+// changed-files pills, sticky auto-scroll with Jump-to-latest, zero-DOM-mutation Find, and
+// right-edge prompt jump rail.
 
 import { iconSvg } from './house-kit/icons.js';
-import { close, say } from './house-kit/layers.js';
-import { esc, fmtAgo, fmtClock, fmtNumber, fmtPercent, fmtRemaining, fmtTokens, stateLabel, stateTone } from './format.js';
+import { close, closeDialog, openDialog, say, topLayer } from './house-kit/layers.js';
+import {
+    computeSessionStats,
+    effortLabel,
+    esc,
+    fmtAgo,
+    fmtClock,
+    fmtCurrency,
+    fmtElapsed,
+    fmtNumber,
+    fmtPercent,
+    fmtRemaining,
+    fmtTokens,
+    normalizeTranscript,
+    permissionModeLabel,
+    stateLabel,
+    stateTone,
+    TRANSCRIPT_PRESETS,
+} from './format.js';
+import { renderMarkdown } from './markdown.js';
 
 const expandedItems = new Set();
 const expandedDiffs = new Set();
+const expandedGroups = new Set();
 const composerDrafts = new Map();
 const composerAttachments = new Map();
 const findStates = new Map(); // paneId -> { open, query, activeIndex }
 const findRangesByPane = new Map(); // paneId -> { doc, streamInner, allRanges, currentRange }
+const scrollStateByPane = new Map(); // paneId -> { sessionId, atBottom, scrollTop }
+
+const EXPLORATORY_TOOLS = new Set(['Read', 'Grep', 'Glob', 'List', 'Search', 'Find', 'LS']);
+const INSPECTOR_CARDS = {
+    environment: 'Environment',
+    context: 'Context',
+    stats: 'Session stats',
+    files: 'Changed files',
+    tasks: 'Plan & background',
+};
+
+// Local Lucide-grid (24x24, 1.8 stroke) icons not yet present in H7 house-kit.
+const panelRightSvg = () => `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>`;
+const maximizeSvg = () => `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>`;
+const minimizeSvg = () => `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" x2="21" y1="10" y2="3"/><line x1="3" x2="10" y1="21" y2="14"/></svg>`;
+const pinSvg = () => `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
+const arrowDownSvg = () => `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>`;
+const folderSvg = () => `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`;
+const branchSvg = () => `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`;
 
 function getFindState(paneId) {
     if (!findStates.has(paneId)) {
         findStates.set(paneId, { open: false, query: '', activeIndex: 0 });
     }
     return findStates.get(paneId);
+}
+
+/**
+ * Safely preserves an open hk-popover across full innerHTML re-renders inside `container`
+ * without leaving detached elements on house-kit's layer stack. Menus (hk-menu) are closed
+ * cleanly; stay-open popovers (hk-popover) are closed before DOM replacement and reopened on
+ * the matching anchor afterwards so multi-control panels remain open across live toggles.
+ */
+export function withPreservedPopover(container, renderFn) {
+    let reopenId = null;
+    let top = topLayer();
+    while (top && container?.contains(top) && top.tagName !== 'DIALOG') {
+        if (!reopenId && top.tagName === 'HK-POPOVER' && top.id) {
+            reopenId = top.id;
+        }
+        close(top, 'done');
+        top = topLayer();
+    }
+    renderFn();
+    if (reopenId) {
+        const nextPop = document.getElementById(reopenId);
+        const opener = document.querySelector(`[data-menu="${CSS.escape(reopenId)}"]`);
+        if (nextPop && opener && typeof nextPop.openAt === 'function' && opener.checkVisibility?.() !== false) {
+            nextPop.openAt({ anchor: opener, align: 'start' }, opener);
+        }
+    }
+}
+
+/** Copies text to the clipboard with graceful fallback and subtle toast confirmation. */
+async function copyText(text, toastLabel = 'Copied to clipboard') {
+    try {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.append(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+        }
+        if (toastLabel) say(toastLabel);
+        return true;
+    } catch {
+        say('Clipboard copy blocked by browser');
+        return false;
+    }
 }
 
 /** Rebuilds CSS Custom Highlights for `doc` from all currently connected panes (zero DOM mutations). */
@@ -58,18 +149,15 @@ function syncFindHighlights(doc) {
     }
 }
 
-/** Removes highlights for any panes that were unmounted or navigated away from `doc`. */
 export function pruneFindHighlights(doc = document) {
     syncFindHighlights(doc);
 }
 
-/** Clears CSS Custom Highlights belonging to a single pane. */
 function clearPaneFindHighlights(paneId, doc = document) {
     findRangesByPane.delete(paneId);
     syncFindHighlights(doc);
 }
 
-/** Highlights all case-insensitive occurrences of the current find query via CSS Custom Highlights. */
 function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
     const doc = host.ownerDocument;
     const streamEl = host.querySelector('[data-stream]');
@@ -146,7 +234,6 @@ function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
     }
 }
 
-/** Opens and focuses the floating in-session Find bar for `paneId` inside `rootEl`. */
 export function openSessionFind(rootEl, paneId) {
     const bar = rootEl.querySelector(`[data-find-bar="${CSS.escape(paneId)}"]`);
     if (!bar) return false;
@@ -164,6 +251,22 @@ export function openSessionFind(rootEl, paneId) {
     return true;
 }
 
+/** Starts inline title rename inside the given paneId. */
+export function startSessionRename(rootEl, paneId) {
+    const btn = rootEl.querySelector(`[data-pane-title-btn="${CSS.escape(paneId)}"]`);
+    if (!btn) return false;
+    btn.click();
+    return true;
+}
+
+/** Resolves whether the right-hand Session Inspector is currently open for `paneId`. */
+export function isInspectorOpenForPane(state, paneId, paneCount = 1, isMaximized = false, isPopout = false) {
+    const explicit = state.ui.inspectorOpenByPane?.[paneId];
+    if (typeof explicit === 'boolean') return explicit;
+    if (state.ui.inspectorAutoOpenWide && (paneCount === 1 || isMaximized || isPopout)) return true;
+    return false;
+}
+
 function attachmentsOf(sessionId) {
     if (!composerAttachments.has(sessionId)) composerAttachments.set(sessionId, []);
     return composerAttachments.get(sessionId);
@@ -178,6 +281,122 @@ export function modelShortName(state, session) {
         if (found) return found;
     }
     return session.model;
+}
+
+/** Opens the Full Context Overview dialog for `session`. */
+export function openContextDialog(doc, session, store) {
+    let dlg = doc.getElementById('ag-context-dialog');
+    if (!dlg) {
+        dlg = doc.createElement('dialog');
+        dlg.id = 'ag-context-dialog';
+        dlg.className = 'hk-dialog ag-context-dialog';
+        dlg.setAttribute('aria-labelledby', 'ag-ctx-dlg-title');
+        doc.body.append(dlg);
+    }
+
+    const state = store.get();
+    const acc = state.accounts.find(a => a.id === session.accountId);
+    const stats = computeSessionStats(session);
+    const bd = stats.contextBreakdown;
+    const pct = Math.round((bd.used / Math.max(1, bd.max)) * 100);
+    const hasCompact = Boolean(acc?.offer.commands?.some(c => c.name === '/compact'));
+    const takesCommands = !['ended', 'in-terminal', 'stopped-restart'].includes(session.state);
+
+    const segs = [
+        { key: 'system', label: 'System & project rules', tokens: bd.system, cls: 'seg-system' },
+        { key: 'tools', label: 'Tools, skills & MCP definitions', tokens: bd.tools, cls: 'seg-tools' },
+        { key: 'messages', label: 'Conversation messages', tokens: bd.messages, cls: 'seg-messages' },
+        { key: 'outputs', label: 'File reads & tool outputs', tokens: bd.outputs, cls: 'seg-outputs' },
+        { key: 'free', label: 'Free room remaining', tokens: bd.free, cls: 'seg-free' },
+    ];
+    const topFiles = session.contextBreakdown?.topFiles ?? [
+        { label: `${session.repoLabel} active files`, tokens: Math.round(bd.outputs * 0.45) },
+        { label: 'Project instructions & rules', tokens: Math.round(bd.system * 0.65) },
+        { label: `Loaded skills (${acc?.offer.skills?.length ?? 0})`, tokens: Math.round(bd.tools * 0.55) },
+    ];
+
+    dlg.innerHTML = `
+        <div class="hk-dialog-body ag-ctx-body">
+            <div class="hk-dialog-head">
+                <div>
+                    <h2 class="hk-dialog-title" id="ag-ctx-dlg-title">Context overview</h2>
+                    <p class="hk-note">${esc(session.title)} · ${esc(modelShortName(state, session))}</p>
+                </div>
+                <button type="button" class="hk-icon-button small" data-close aria-label="Close">${iconSvg('close')}</button>
+            </div>
+
+            <div class="ag-ctx-summary">
+                <div class="ag-ctx-headline hk-figures">
+                    <span class="ag-ctx-big">${pct}%</span>
+                    <span class="hk-note">${fmtTokens(bd.used)} / ${fmtTokens(bd.max)} tokens · ${fmtTokens(bd.free)} free</span>
+                    <span class="ag-ctx-cache hk-badge small">${fmtPercent(stats.cacheHit)} cached</span>
+                </div>
+                <div class="ag-ctx-bar-lg" role="img" aria-label="Context window allocation">
+                    ${segs.filter(s => s.key !== 'free' && s.tokens > 0).map(s => `
+                        <span class="ag-ctx-seg ${s.cls}" style="width: ${Math.max(1.5, (s.tokens / bd.max) * 100).toFixed(2)}%" title="${esc(s.label)}: ${fmtTokens(s.tokens)}"></span>
+                    `).join('')}
+                </div>
+                ${pct >= 80 ? `<div class="ag-ctx-warn hk-note">${iconSvg('fault')} Approaching auto-compaction threshold (~85%). Compacting frees space while preserving key decisions.</div>` : ''}
+            </div>
+
+            <div class="ag-ctx-table">
+                ${segs.map(s => `
+                    <div class="ag-ctx-row">
+                        <span class="ag-ctx-dot ${s.cls}" aria-hidden="true"></span>
+                        <span class="ag-ctx-row-label">${esc(s.label)}</span>
+                        <span class="ag-ctx-row-val hk-figures">${fmtTokens(s.tokens)}</span>
+                        <span class="ag-ctx-row-pct hk-note hk-figures">${Math.round((s.tokens / bd.max) * 100)}%</span>
+                    </div>
+                `).join('')}
+            </div>
+
+            <div class="ag-ctx-top">
+                <div class="ag-insp-subhead">Largest items in context</div>
+                ${topFiles.map(tf => `
+                    <div class="ag-ctx-top-row">
+                        <span class="ag-mono ag-truncate">${esc(tf.label)}</span>
+                        <span class="hk-note hk-figures">${fmtTokens(tf.tokens)}</span>
+                    </div>
+                `).join('')}
+            </div>
+
+            <div class="hk-dialog-actions">
+                ${hasCompact ? `
+                    <button type="button" class="hk-button" id="ag-ctx-compact-btn" ${takesCommands ? '' : 'disabled'}>
+                        Run /compact
+                    </button>
+                ` : ''}
+                <button type="button" class="hk-button primary" data-close>Done</button>
+            </div>
+        </div>
+    `;
+
+    dlg.querySelector('#ag-ctx-compact-btn')?.addEventListener('click', () => {
+        store.update(s => {
+            const target = s.sessions.find(x => x.id === session.id);
+            if (!target) return;
+            const before = target.contextUsed;
+            const after = Math.max(18_000, Math.round(before * 0.42));
+            target.contextUsed = after;
+            if (target.contextBreakdown) {
+                target.contextBreakdown.messages = Math.round(after * 0.44);
+                target.contextBreakdown.outputs = Math.round(after * 0.24);
+            }
+            target.items.push({
+                id: `cmp-${Date.now()}`,
+                kind: 'compaction',
+                time: Date.now(),
+                beforeTokens: before,
+                afterTokens: after,
+                summary: 'Compacted conversation history via /compact.',
+            });
+            target.updatedAt = Date.now();
+        });
+        closeDialog(dlg, 'pick');
+        say('Compacted context window');
+    });
+
+    openDialog(dlg);
 }
 
 /**
@@ -206,7 +425,9 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const now = Date.now();
     const tone = stateTone(session);
     const takesCommands = !['ended', 'in-terminal', 'stopped-restart'].includes(session.state);
-    const contextRatio = Math.min(1, session.contextUsed / session.contextMax);
+    const transcript = normalizeTranscript(session);
+    const stats = computeSessionStats(session);
+    const contextRatio = Math.min(1, session.contextUsed / Math.max(1, session.contextMax));
     const contextPct = Math.round(contextRatio * 100);
     const contextWarn = contextPct >= 80;
     const offerModels = acc?.offer.models ?? [];
@@ -215,6 +436,9 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const modes = acc?.offer.modes ?? ['default', 'plan'];
     const draft = composerDrafts.get(session.id) ?? '';
     const attached = attachmentsOf(session.id);
+
+    const inspectorOpen = isInspectorOpenForPane(state, paneId, paneCount, isMaximized, isPopout);
+    const readingWidth = state.ui.readingWidth ?? 'focused';
 
     const primaryWindow = acc?.limits?.[0];
     const accountChipWarn = acc && (acc.state !== 'ready' || (primaryWindow && primaryWindow.used >= 0.85));
@@ -235,21 +459,21 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         session, state, acc, cli, firstReadyOther, countdown, sharedCdCount, stoppedSameAccount, now,
     });
 
-    const bgHtml = session.backgroundTasks.length ? `
-        <div class="ag-bg-strip" aria-label="Running background work">
-            <span class="ag-bg-label">${iconSvg('syncing')} <span>${session.backgroundTasks.length} background</span></span>
-            <div class="ag-bg-items">
-                ${session.backgroundTasks.map(t => `
-                    <span class="ag-bg-chip">
-                        <span class="ag-bg-text" title="${esc(t.kind)}: ${esc(t.label)}">${esc(t.label)}</span>
-                        <button type="button" class="ag-bg-stop" data-stop-bg="${esc(t.id)}" title="Stop background task">Stop</button>
-                    </span>
-                `).join('')}
+    // Compact single-line background-task pill (shown when tasks exist and inspector is closed).
+    const bgHtml = session.backgroundTasks.length && !inspectorOpen ? `
+        <div class="ag-bg-pill-bar" aria-label="Running background work">
+            <div class="ag-bg-pill">
+                <span class="ag-bg-pulse" aria-hidden="true"></span>
+                <span class="ag-bg-count">${session.backgroundTasks.length} background</span>
+                <span class="ag-bg-sep">·</span>
+                <span class="ag-bg-cmd ag-mono" title="${esc(session.backgroundTasks[0].label)}">${esc(session.backgroundTasks[0].label)}</span>
+                <span class="ag-bg-time hk-note hk-figures" data-live-elapsed="${session.backgroundTasks[0].startedAt}">${esc(fmtElapsed(now - session.backgroundTasks[0].startedAt))}</span>
+                <button type="button" class="ag-bg-stop-btn" data-stop-bg="${esc(session.backgroundTasks[0].id)}" title="Stop background task">Stop</button>
             </div>
         </div>
     ` : '';
 
-    const streamHtml = session.items.map(item => renderStreamItem(item, session, cli)).filter(Boolean).join('');
+    const streamHtml = renderStreamBody(session, cli, transcript, now);
     const userMessages = session.items.filter(item => item.kind === 'user');
     const hasJumpRail = userMessages.length >= 2;
 
@@ -261,13 +485,12 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                 return `
                     <button
                         type="button"
-                        class="ag-jump-dot-btn ${idx === 0 ? 'is-active' : ''}"
+                        class="ag-jump-dot-btn ${idx === userMessages.length - 1 ? 'is-active' : ''}"
                         data-jump-msg="${esc(msg.id)}"
                         data-jump-index="${idx}"
                         data-jump-time="${esc(fmtClock(msg.time))}"
                         data-jump-text="${esc(shortLabel)}"
                         aria-label="Prompt ${idx + 1}: ${esc(shortLabel)}"
-                        ${idx === 0 ? 'aria-current="true"' : ''}
                     >
                         <span class="ag-jump-dot" aria-hidden="true"></span>
                     </button>
@@ -281,34 +504,60 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     ` : '';
 
     const idAccountPop = `${paneId}-account-pop`;
-    const idOptionsPop = `${paneId}-options-pop`;
+    const idTitlePop = `${paneId}-title-pop`;
+    const idInspCustomize = `${paneId}-insp-cust`;
     const idModelMenu = `${paneId}-model-menu`;
     const idEffortMenu = `${paneId}-effort-menu`;
     const idModeMenu = `${paneId}-mode-menu`;
 
-    const paneEl = host.querySelector('.ag-stream');
-    const prevScroll = paneEl ? paneEl.scrollTop : null;
+    // Capture prior scroll position for the same pane + session before DOM replacement.
+    const existingStream = host.querySelector('[data-stream]');
+    if (existingStream) {
+        const atBottom = existingStream.scrollTop + existingStream.clientHeight >= existingStream.scrollHeight - 40;
+        scrollStateByPane.set(paneId, {
+            sessionId: session.id,
+            atBottom,
+            scrollTop: existingStream.scrollTop,
+        });
+    }
+    const savedScroll = scrollStateByPane.get(paneId);
     const findSt = getFindState(paneId);
 
     host.innerHTML = `
-        <div class="ag-session-shell" data-session-view="${esc(session.id)}">
+        <div class="ag-session-shell width-${esc(readingWidth)} ${inspectorOpen ? 'inspector-open' : ''}" data-session-view="${esc(session.id)}" data-pane-root="${esc(paneId)}">
             <header class="ag-pane-bar">
-                <div class="ag-pane-drag-zone" ${isPopout ? '' : `draggable="true" data-drag-session="${esc(session.id)}" data-drag-pane="${esc(paneId)}"`} title="${isPopout ? esc(session.folder) : `${esc(session.folder)} — drag to move or split`}">
-                    ${isPopout ? '' : `<span class="ag-pane-grip" aria-hidden="true">${iconSvg('move-handle')}</span>`}
+                <div class="ag-pane-start">
+                    ${isPopout ? '' : `
+                        <span class="ag-pane-drag-handle" draggable="true" data-drag-session="${esc(session.id)}" data-drag-pane="${esc(paneId)}" title="Drag to move or split pane">
+                            ${iconSvg('move-handle')}
+                        </span>
+                    `}
                     <span class="ag-state-dot tone-${tone}" title="${esc(stateLabel(session))}" aria-hidden="true"></span>
-                    <span class="ag-pane-title">${esc(session.title)}</span>
+                    <div class="ag-pane-title-wrap" data-title-wrap="${esc(paneId)}">
+                        <button type="button" class="ag-pane-title-btn" data-pane-title-btn="${esc(paneId)}" title="Click to rename (${esc(session.title)})">
+                            <span class="ag-pane-title">${esc(session.title)}</span>
+                        </button>
+                    </div>
+                    <button type="button" class="ag-title-menu-btn" data-menu="${esc(idTitlePop)}" title="Session menu & transcript view" aria-label="Session menu">
+                        ${iconSvg('opens-here')}
+                    </button>
+                    ${session.pinned ? `<span class="ag-pane-pin-mark" title="Pinned">${pinSvg()}</span>` : ''}
                     <span class="ag-pane-repo" title="${esc(session.folder)} (${esc(session.branch)})">${esc(session.repoLabel)}</span>
                 </div>
 
                 <div class="ag-pane-actions">
                     <button type="button" class="ag-account-chip ${accountChipWarn ? 'warn' : ''}" data-menu="${esc(idAccountPop)}" title="Account limits, details & switching">
-                        <span>${esc(cli.name)} · ${esc(acc?.name ?? 'Unknown')}</span>
+                        <span class="ag-account-chip-name">${esc(cli.name)} · ${esc(acc?.name ?? 'Unknown')}</span>
                         ${accountChipPct ? `<span class="ag-chip-stat hk-figures">${esc(accountChipPct)}</span>` : ''}
                         ${iconSvg('opens-here')}
                     </button>
 
                     <button type="button" class="hk-icon-button small ${findSt.open ? 'ag-icon-lit' : ''}" data-act="find-in-session" title="Find in session (Ctrl+F)" aria-label="Find in session">
                         ${iconSvg('search')}
+                    </button>
+
+                    <button type="button" class="hk-icon-button small ${inspectorOpen ? 'ag-icon-lit' : ''}" data-act="toggle-inspector" title="${inspectorOpen ? 'Hide inspector (Ctrl+I)' : 'Show inspector (Ctrl+I)'}" aria-label="Toggle session inspector" aria-pressed="${inspectorOpen}">
+                        ${panelRightSvg()}
                     </button>
 
                     ${isPopout ? `
@@ -318,13 +567,9 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                         </button>
                     ` : ''}
 
-                    <button type="button" class="hk-icon-button small" data-menu="${esc(idOptionsPop)}" title="Session options" aria-label="Session options">
-                        ${iconSvg('more')}
-                    </button>
-
                     ${!isPopout && (paneCount > 1 || isMaximized) ? `
                         <button type="button" class="hk-icon-button small ${isMaximized ? 'ag-icon-lit' : ''}" data-act="maximize" title="${isMaximized ? 'Restore split layout' : 'Maximize pane'}" aria-label="${isMaximized ? 'Restore split layout' : 'Maximize pane'}">
-                            ${iconSvg('view-covers')}
+                            ${isMaximized ? minimizeSvg() : maximizeSvg()}
                         </button>
                     ` : ''}
 
@@ -336,57 +581,83 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                 </div>
             </header>
 
-            ${noticesHtml ? `<div class="ag-notices-stack">${noticesHtml}</div>` : ''}
-            ${bgHtml}
+            <div class="ag-session-body">
+                <div class="ag-session-main">
+                    ${noticesHtml ? `<div class="ag-notices-stack">${noticesHtml}</div>` : ''}
+                    ${bgHtml}
 
-            <div class="ag-stream-wrap">
-                <div class="ag-find-bar ${findSt.open ? '' : 'is-hidden'}" data-find-bar="${esc(paneId)}" role="search" aria-label="Find in session">
-                    ${iconSvg('search')}
-                    <input type="search" class="ag-find-input" data-find-input placeholder="Find in session…" value="${esc(findSt.query)}">
-                    <span class="ag-find-count hk-figures" data-find-count></span>
-                    <button type="button" class="hk-icon-button small" data-find-prev title="Previous match (Shift+Enter)" aria-label="Previous match">${iconSvg('previous')}</button>
-                    <button type="button" class="hk-icon-button small" data-find-next title="Next match (Enter)" aria-label="Next match">${iconSvg('next')}</button>
-                    <button type="button" class="hk-icon-button small" data-find-close title="Close find (Esc)" aria-label="Close find">${iconSvg('close')}</button>
-                </div>
+                    <div class="ag-stream-wrap">
+                        <div class="ag-find-bar ${findSt.open ? '' : 'is-hidden'}" data-find-bar="${esc(paneId)}" role="search" aria-label="Find in session">
+                            ${iconSvg('search')}
+                            <input type="search" class="ag-find-input" data-find-input placeholder="Find in session…" value="${esc(findSt.query)}">
+                            <span class="ag-find-count hk-figures" data-find-count></span>
+                            <button type="button" class="hk-icon-button small" data-find-prev title="Previous match (Shift+Enter)" aria-label="Previous match">${iconSvg('previous')}</button>
+                            <button type="button" class="hk-icon-button small" data-find-next title="Next match (Enter)" aria-label="Next match">${iconSvg('next')}</button>
+                            <button type="button" class="hk-icon-button small" data-find-close title="Close find (Esc)" aria-label="Close find">${iconSvg('close')}</button>
+                        </div>
 
-                <div class="ag-stream hk-scroll ${hasJumpRail ? 'has-jump-rail' : ''}" data-stream>
-                    <div class="ag-stream-inner">
-                        ${streamHtml}
+                        <div class="ag-stream hk-scroll ${hasJumpRail ? 'has-jump-rail' : ''}" data-stream>
+                            <div class="ag-stream-inner">
+                                ${streamHtml}
+                            </div>
+                        </div>
+
+                        <button type="button" class="ag-jump-latest" data-jump-latest aria-label="Jump to latest message">
+                            ${arrowDownSvg()}
+                            <span>${session.state === 'working' ? 'Streaming…' : 'Latest'}</span>
+                        </button>
+
+                        ${jumpRailHtml}
                     </div>
+
+                    ${renderComposer({
+                        session, cli, acc, takesCommands, draft, attached,
+                        contextRatio, contextPct, contextWarn,
+                        idModelMenu, idEffortMenu, idModeMenu, state,
+                    })}
                 </div>
 
-                ${jumpRailHtml}
+                ${inspectorOpen ? `<div class="ag-inspector-backdrop" data-act="toggle-inspector" aria-hidden="true"></div>` : ''}
+                ${inspectorOpen ? renderInspector({
+                    session, state, cli, acc, stats, now, takesCommands, idInspCustomize,
+                }) : ''}
             </div>
-
-            ${renderComposer({
-                session, cli, acc, takesCommands, draft, attached,
-                contextRatio, contextPct, contextWarn,
-                idModelMenu, idEffortMenu, idModeMenu, state,
-            })}
         </div>
 
         <hk-popover id="${esc(idAccountPop)}" class="hk-popover ag-account-popover" label="Account and session details">
             ${renderAccountPopover(session, cli, acc, now, takesCommands)}
         </hk-popover>
 
-        <hk-popover id="${esc(idOptionsPop)}" class="hk-popover ag-options-popover" label="Session options">
-            ${renderOptionsPopover(session, { isPopout })}
+        <hk-popover id="${esc(idTitlePop)}" class="hk-popover ag-title-popover" label="Session menu">
+            ${renderTitlePopover(session, state, cli, transcript, { isPopout, takesCommands })}
         </hk-popover>
+
+        ${inspectorOpen ? `
+            <hk-popover id="${esc(idInspCustomize)}" class="hk-popover ag-insp-cust-popover" label="Customize inspector">
+                ${renderInspectorCustomizePopover(state)}
+            </hk-popover>
+        ` : ''}
 
         <hk-menu id="${esc(idModelMenu)}" class="hk-menu" label="Model" value="${esc(session.model)}">
             ${offerModels.map(m => `<button type="button" data-value="${esc(m.id)}">${esc(m.label)}</button>`).join('')}
         </hk-menu>
         <hk-menu id="${esc(idEffortMenu)}" class="hk-menu" label="Effort" value="${esc(session.effort)}">
-            ${efforts.map(ef => `<button type="button" data-value="${esc(ef)}">${esc(ef)}</button>`).join('')}
+            ${efforts.map(ef => `<button type="button" data-value="${esc(ef)}">${esc(effortLabel(ef))}</button>`).join('')}
         </hk-menu>
         <hk-menu id="${esc(idModeMenu)}" class="hk-menu" label="Permission mode" value="${esc(session.permissionMode)}">
-            ${modes.map(md => `<button type="button" data-value="${esc(md)}">${esc(md)}</button>`).join('')}
+            ${modes.map(md => `<button type="button" data-value="${esc(md)}">${esc(permissionModeLabel(md))}</button>`).join('')}
         </hk-menu>
     `;
 
-    if (prevScroll !== null) {
-        const nextStream = host.querySelector('[data-stream]');
-        if (nextStream) nextStream.scrollTop = prevScroll;
+    // Restore scroll or auto-scroll to latest when opening a session for the first time.
+    const nextStream = host.querySelector('[data-stream]');
+    if (nextStream) {
+        if (!savedScroll || savedScroll.sessionId !== session.id || savedScroll.atBottom) {
+            nextStream.scrollTop = nextStream.scrollHeight;
+            scrollStateByPane.set(paneId, { sessionId: session.id, atBottom: true, scrollTop: nextStream.scrollTop });
+        } else {
+            nextStream.scrollTop = savedScroll.scrollTop;
+        }
     }
 
     if (findSt.open) {
@@ -396,10 +667,376 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     }
 
     wireSessionViewEvents(host, session, store, actions, {
-        paneId, idAccountPop, idOptionsPop, idModelMenu, idEffortMenu, idModeMenu,
+        paneId, idAccountPop, idTitlePop, idInspCustomize, idModelMenu, idEffortMenu, idModeMenu,
         onInteract, onClosePane, onToggleMaximize, onDockBack,
     });
 }
+
+// --- Session Title Menu Popover ------------------------------------------------------------------
+
+function renderTitlePopover(session, state, cli, transcript, { isPopout, takesCommands }) {
+    const sections = state.ui.customSections ?? [];
+    const presetEntries = Object.entries(TRANSCRIPT_PRESETS);
+
+    return `
+        <div class="ag-pop-menu-list">
+            <button type="button" class="ag-pop-menu-item" data-act="rename-session">
+                ${iconSvg('edit')}
+                <span>Rename</span>
+                <kbd class="ag-kbd">R</kbd>
+            </button>
+            <button type="button" class="ag-pop-menu-item" data-act="toggle-pin">
+                ${pinSvg()}
+                <span>${session.pinned ? 'Unpin session' : 'Pin to top'}</span>
+                <kbd class="ag-kbd">P</kbd>
+            </button>
+            <button type="button" class="ag-pop-menu-item" data-act="toggle-unread">
+                ${iconSvg('messages')}
+                <span>${session.unread ? 'Mark as read' : 'Mark as unread'}</span>
+                <kbd class="ag-kbd">U</kbd>
+            </button>
+        </div>
+
+        <hr class="ag-pop-sep">
+
+        <div class="ag-pop-section">
+            <div class="ag-pop-label">Transcript view</div>
+            <div class="ag-preset-grid" role="group" aria-label="Transcript presets">
+                ${presetEntries.map(([key, def]) => `
+                    <button type="button" class="ag-preset-btn ${transcript.preset === key ? 'is-active' : ''}" data-transcript-preset="${esc(key)}" title="${esc(def.desc)}">
+                        ${esc(def.label)}
+                    </button>
+                `).join('')}
+            </div>
+            <div class="ag-toggle-checks">
+                <label class="ag-check-row">
+                    <input type="checkbox" data-transcript-flag="showThinking" ${transcript.showThinking ? 'checked' : ''}>
+                    <span>Show thinking</span>
+                </label>
+                <label class="ag-check-row">
+                    <input type="checkbox" data-transcript-flag="groupTools" ${transcript.groupTools ? 'checked' : ''}>
+                    <span>Group read/search steps</span>
+                </label>
+                <label class="ag-check-row">
+                    <input type="checkbox" data-transcript-flag="expandDiffs" ${transcript.expandDiffs ? 'checked' : ''}>
+                    <span>Expand diffs</span>
+                </label>
+                <label class="ag-check-row">
+                    <input type="checkbox" data-transcript-flag="showTurnStats" ${transcript.showTurnStats ? 'checked' : ''}>
+                    <span>Show turn tokens & timing</span>
+                </label>
+            </div>
+        </div>
+
+        <hr class="ag-pop-sep">
+
+        <div class="ag-pop-section">
+            <div class="ag-pop-label">Section</div>
+            <div class="ag-section-chips">
+                <button type="button" class="ag-section-chip ${!session.sectionId ? 'is-active' : ''}" data-move-section="">None</button>
+                ${sections.map(sec => `
+                    <button type="button" class="ag-section-chip ${session.sectionId === sec.id ? 'is-active' : ''}" data-move-section="${esc(sec.id)}">${esc(sec.name)}</button>
+                `).join('')}
+                <button type="button" class="ag-section-chip ag-section-new" data-act="new-section-for-session">+ New…</button>
+            </div>
+        </div>
+
+        <hr class="ag-pop-sep">
+
+        <div class="ag-pop-menu-list">
+            <button type="button" class="ag-pop-menu-item" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>
+                ${iconSvg('switch-mode')}
+                <span>${session.state === 'working' ? 'Switch at next stop…' : 'Switch account…'}</span>
+            </button>
+            ${cli.supportsFork ? `
+                <button type="button" class="ag-pop-menu-item" data-act="fork-session">
+                    ${branchSvg()}
+                    <span>Fork as copy</span>
+                </button>
+            ` : ''}
+            <button type="button" class="ag-pop-menu-item" data-act="open-cli" ${session.state === 'working' ? 'disabled title="Wait for a stopping point or interrupt first"' : ''}>
+                ${iconSvg('leaves-app')}
+                <span>Open in real CLI</span>
+            </button>
+            <button type="button" class="ag-pop-menu-item" data-act="copy-folder">
+                ${folderSvg()}
+                <span>Copy folder path</span>
+            </button>
+            ${!isPopout ? `
+                <button type="button" class="ag-pop-menu-item" data-act="pop-out">
+                    ${iconSvg('leaves-app')}
+                    <span>Pop out into own window</span>
+                </button>
+            ` : ''}
+        </div>
+
+        <hr class="ag-pop-sep">
+
+        <div class="ag-pop-section ag-pop-row-between">
+            <div>
+                <div class="ag-pop-row-title">Automations</div>
+                <div class="hk-note">Auto-switch & reset resume</div>
+            </div>
+            <hk-switch class="hk-switch" data-auto-switch ${session.exemptFromAutomations ? '' : 'checked'} label="Allow automations on this session"></hk-switch>
+        </div>
+
+        <hr class="ag-pop-sep">
+
+        <div class="ag-pop-menu-list">
+            <button type="button" class="ag-pop-menu-item danger" data-act="end-session">
+                ${iconSvg('close')}
+                <span>End session</span>
+            </button>
+        </div>
+    `;
+}
+
+// --- Collapsible & Reorderable Right Session Inspector -------------------------------------------
+
+function renderInspector({ session, state, cli, acc, stats, now, takesCommands, idInspCustomize }) {
+    const order = state.ui.inspectorCardOrder ?? ['environment', 'context', 'stats', 'files', 'tasks'];
+    const hidden = new Set(state.ui.inspectorHiddenCards ?? []);
+    const collapsed = new Set(state.ui.inspectorCollapsedCards ?? []);
+    const visibleOrder = order.filter(id => INSPECTOR_CARDS[id] && !hidden.has(id));
+
+    return `
+        <aside class="ag-inspector" aria-label="Session inspector" data-inspector>
+            <div class="ag-inspector-head">
+                <span class="ag-inspector-title">Inspector</span>
+                <div class="ag-inspector-head-acts">
+                    <button type="button" class="hk-icon-button small" data-menu="${esc(idInspCustomize)}" title="Customize inspector cards & default" aria-label="Customize inspector">
+                        ${iconSvg('settings')}
+                    </button>
+                    <button type="button" class="hk-icon-button small" data-act="toggle-inspector" title="Close inspector (Ctrl+I)" aria-label="Close inspector">
+                        ${iconSvg('close')}
+                    </button>
+                </div>
+            </div>
+
+            <div class="ag-inspector-scroll hk-scroll" data-inspector-cards>
+                ${visibleOrder.length ? visibleOrder.map((cardId, idx) => renderInspectorCard(cardId, {
+                    session, state, cli, acc, stats, now, takesCommands,
+                    isCollapsed: collapsed.has(cardId),
+                    isFirst: idx === 0,
+                    isLast: idx === visibleOrder.length - 1,
+                })).join('') : `
+                    <div class="ag-insp-empty hk-note">
+                        All cards are hidden. Use the gear icon above to show cards again.
+                    </div>
+                `}
+            </div>
+        </aside>
+    `;
+}
+
+function renderInspectorCard(cardId, ctx) {
+    const { session, state, cli, acc, stats, now, takesCommands, isCollapsed, isFirst, isLast } = ctx;
+    const title = INSPECTOR_CARDS[cardId];
+    let badge = '';
+    let bodyHtml = '';
+
+    if (cardId === 'environment') {
+        const w = acc?.limits?.[0];
+        const attached = session.attachedFolders ?? [];
+        bodyHtml = `
+            <div class="ag-insp-env-list">
+                <div class="ag-insp-kv">
+                    <span class="hk-note">Account</span>
+                    <span class="ag-insp-val">${esc(cli.name)} · <strong>${esc(acc?.name ?? 'Unknown')}</strong></span>
+                </div>
+                ${w ? `
+                    <div class="ag-insp-limit">
+                        <div class="ag-insp-limit-top hk-figures">
+                            <span class="hk-note">${esc(w.label)} limit</span>
+                            <span class="${w.state === 'refused' ? 'ag-warn-text' : ''}">${fmtPercent(w.used)}</span>
+                        </div>
+                        <span class="hk-progress ${w.state === 'refused' ? 'halted' : ''} ag-pop-bar">
+                            <span style="--value: ${Math.min(1, w.used).toFixed(3)}"></span>
+                        </span>
+                        <div class="hk-note hk-figures" data-live-reset="${w.resetsAt}">Resets in ${esc(fmtRemaining(w.resetsAt, now))}</div>
+                    </div>
+                ` : ''}
+
+                <div class="ag-insp-row-item">
+                    ${folderSvg()}
+                    <span class="ag-mono ag-truncate" title="${esc(session.folder)}">${esc(session.folder)}</span>
+                    <button type="button" class="ag-insp-mini-btn" data-act="copy-folder" title="Copy path">Copy</button>
+                </div>
+
+                ${attached.map((f, idx) => `
+                    <div class="ag-insp-row-item ag-insp-attached">
+                        ${folderSvg()}
+                        <span class="ag-mono ag-truncate" title="Attached folder (--add-dir): ${esc(f)}">${esc(f)}</span>
+                        <button type="button" class="ag-insp-mini-btn" data-remove-dir="${idx}" title="Detach folder">×</button>
+                    </div>
+                `).join('')}
+
+                <div class="ag-insp-row-item">
+                    ${branchSvg()}
+                    <span class="ag-mono ag-truncate" title="Branch: ${esc(session.branch)}">${esc(session.branch)}</span>
+                    ${session.worktree ? `<span class="hk-badge small" title="Git worktree: ${esc(session.worktree)}">Worktree</span>` : ''}
+                </div>
+
+                <div class="ag-insp-env-actions">
+                    <button type="button" class="hk-button small quiet" data-act="add-attached-dir" ${takesCommands ? '' : 'disabled'}>+ Add folder</button>
+                    <button type="button" class="hk-button small quiet" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>Switch</button>
+                </div>
+            </div>
+        `;
+    } else if (cardId === 'context') {
+        const bd = stats.contextBreakdown;
+        const pct = Math.round((bd.used / Math.max(1, bd.max)) * 100);
+        badge = `${pct}%`;
+        bodyHtml = `
+            <div class="ag-insp-ctx">
+                <div class="ag-ctx-bar-sm" aria-hidden="true">
+                    <span class="ag-ctx-seg seg-system" style="width: ${Math.max(1.5, (bd.system / bd.max) * 100).toFixed(2)}%"></span>
+                    <span class="ag-ctx-seg seg-tools" style="width: ${Math.max(1.5, (bd.tools / bd.max) * 100).toFixed(2)}%"></span>
+                    <span class="ag-ctx-seg seg-messages" style="width: ${Math.max(1.5, (bd.messages / bd.max) * 100).toFixed(2)}%"></span>
+                    <span class="ag-ctx-seg seg-outputs" style="width: ${Math.max(1.5, (bd.outputs / bd.max) * 100).toFixed(2)}%"></span>
+                </div>
+                <div class="ag-insp-ctx-meta hk-note hk-figures">
+                    <span>${fmtTokens(bd.used)} / ${fmtTokens(bd.max)}</span>
+                    <span>${fmtPercent(stats.cacheHit)} cached</span>
+                </div>
+                <button type="button" class="ag-insp-link-row" data-act="open-context">
+                    <span>Context overview</span>
+                    ${iconSvg('opens-screen')}
+                </button>
+            </div>
+        `;
+    } else if (cardId === 'stats') {
+        badge = `${stats.turns} ${stats.turns === 1 ? 'turn' : 'turns'}`;
+        bodyHtml = `
+            <div class="ag-insp-stats-grid hk-figures">
+                <div class="ag-insp-stat">
+                    <span class="hk-note">Input / Out</span>
+                    <strong>${fmtTokens(stats.totalInput)} / ${fmtTokens(stats.totalOutput)}</strong>
+                </div>
+                <div class="ag-insp-stat">
+                    <span class="hk-note">Cache hit</span>
+                    <strong>${fmtPercent(stats.cacheHit)}</strong>
+                </div>
+                <div class="ag-insp-stat">
+                    <span class="hk-note">API equiv.</span>
+                    <strong>${fmtCurrency(stats.estCost)}</strong>
+                </div>
+                <div class="ag-insp-stat">
+                    <span class="hk-note">Switches</span>
+                    <strong>${session.previousAccounts.length}</strong>
+                </div>
+            </div>
+            ${session.modelChangedByCli ? `<div class="ag-insp-note warn">${esc(session.modelChangeNote)}</div>` : ''}
+        `;
+    } else if (cardId === 'files') {
+        badge = stats.changedFiles.length ? `${stats.changedFiles.length}` : '0';
+        bodyHtml = stats.changedFiles.length ? `
+            <div class="ag-insp-files">
+                <div class="ag-insp-files-sum hk-figures">
+                    <span class="hk-note">Session delta</span>
+                    <span><span class="ag-good-text">+${stats.totalAdded}</span> <span class="ag-danger-text">−${stats.totalRemoved}</span></span>
+                </div>
+                ${stats.changedFiles.map(f => `
+                    <button type="button" class="ag-insp-file-row" data-jump-diff="${esc(f.itemId)}" title="Jump to diff: ${esc(f.file)}">
+                        <span class="ag-mono ag-truncate">${esc(f.file.split('/').pop())}</span>
+                        <span class="hk-figures ag-diff-stats"><span class="ag-good-text">+${f.added}</span> <span class="ag-danger-text">−${f.removed}</span></span>
+                    </button>
+                `).join('')}
+            </div>
+        ` : `<p class="hk-note ag-insp-muted">No files modified in this session yet.</p>`;
+    } else if (cardId === 'tasks') {
+        const plan = stats.latestPlan;
+        const doneCount = plan ? plan.steps.filter(s => s.done).length : 0;
+        const bgCount = session.backgroundTasks.length;
+        badge = bgCount ? `${bgCount} running` : (plan ? `${doneCount}/${plan.steps.length}` : '');
+        bodyHtml = `
+            ${plan ? `
+                <div class="ag-insp-plan">
+                    <div class="ag-insp-subhead">${esc(plan.title)} <span class="hk-figures">${doneCount}/${plan.steps.length}</span></div>
+                    <ul class="ag-insp-plan-list">
+                        ${plan.steps.map(st => `
+                            <li class="${st.done ? 'done' : ''}">
+                                <span class="ag-step-icon">${iconSvg(st.done ? 'done' : 'waiting')}</span>
+                                <span>${esc(st.text)}</span>
+                            </li>
+                        `).join('')}
+                    </ul>
+                </div>
+            ` : ''}
+            ${bgCount ? `
+                <div class="ag-insp-bg">
+                    <div class="ag-insp-subhead">Background work</div>
+                    ${session.backgroundTasks.map(t => `
+                        <div class="ag-insp-bg-item">
+                            <span class="ag-bg-pulse" aria-hidden="true"></span>
+                            <div class="ag-insp-bg-info">
+                                <span class="ag-mono ag-truncate" title="${esc(t.label)}">${esc(t.label)}</span>
+                                <span class="hk-note hk-figures" data-live-elapsed="${t.startedAt}">${esc(fmtElapsed(now - t.startedAt))}</span>
+                            </div>
+                            <button type="button" class="ag-insp-mini-btn danger" data-stop-bg="${esc(t.id)}">Stop</button>
+                        </div>
+                    `).join('')}
+                </div>
+            ` : (!plan ? `<p class="hk-note ag-insp-muted">No active plan or background tasks.</p>` : '')}
+        `;
+    }
+
+    return `
+        <section class="ag-insp-card ${isCollapsed ? 'is-collapsed' : ''}" data-insp-card="${esc(cardId)}" draggable="true">
+            <div class="ag-insp-card-head">
+                <span class="ag-insp-drag" title="Drag to reorder card" aria-hidden="true">${iconSvg('move-handle')}</span>
+                <button type="button" class="ag-insp-toggle" data-insp-collapse="${esc(cardId)}" aria-expanded="${!isCollapsed}">
+                    <span class="ag-insp-card-title">${esc(title)}</span>
+                    ${badge ? `<span class="ag-insp-badge hk-figures">${esc(badge)}</span>` : ''}
+                    <span class="ag-insp-chev">${iconSvg(isCollapsed ? 'opens-screen' : 'opens-here')}</span>
+                </button>
+                <div class="ag-insp-move-btns">
+                    <button type="button" class="ag-insp-move-btn" data-insp-move="${esc(cardId)}" data-dir="-1" ${isFirst ? 'disabled' : ''} title="Move card up" aria-label="Move ${esc(title)} up">↑</button>
+                    <button type="button" class="ag-insp-move-btn" data-insp-move="${esc(cardId)}" data-dir="1" ${isLast ? 'disabled' : ''} title="Move card down" aria-label="Move ${esc(title)} down">↓</button>
+                </div>
+            </div>
+            ${isCollapsed ? '' : `<div class="ag-insp-card-body">${bodyHtml}</div>`}
+        </section>
+    `;
+}
+
+function renderInspectorCustomizePopover(state) {
+    const hidden = new Set(state.ui.inspectorHiddenCards ?? []);
+    return `
+        <div class="ag-pop-section ag-pop-row-between">
+            <div>
+                <div class="ag-pop-row-title">Auto-open when wide</div>
+                <div class="hk-note">Open inspector in single-pane view</div>
+            </div>
+            <hk-switch class="hk-switch" data-insp-auto-wide ${state.ui.inspectorAutoOpenWide ? 'checked' : ''} label="Open inspector automatically on wide panes"></hk-switch>
+        </div>
+
+        <hr class="ag-pop-sep">
+
+        <div class="ag-pop-section">
+            <div class="ag-pop-label">Visible cards (drag to reorder)</div>
+            <div class="ag-toggle-checks">
+                ${Object.entries(INSPECTOR_CARDS).map(([id, label]) => `
+                    <label class="ag-check-row">
+                        <input type="checkbox" data-insp-visible="${esc(id)}" ${hidden.has(id) ? '' : 'checked'}>
+                        <span>${esc(label)}</span>
+                    </label>
+                `).join('')}
+            </div>
+        </div>
+
+        <hr class="ag-pop-sep">
+
+        <div class="ag-pop-menu-list">
+            <button type="button" class="ag-pop-menu-item" data-act="reset-inspector-cards">
+                ${iconSvg('reset')}
+                <span>Reset card order & visibility</span>
+            </button>
+        </div>
+    `;
+}
+
+// --- Account & Limits Popover --------------------------------------------------------------------
 
 function renderAccountPopover(session, cli, acc, now, takesCommands) {
     const stale = acc && (now - acc.lastReadAt > 60 * 60_000);
@@ -488,46 +1125,7 @@ function renderAccountPopover(session, cli, acc, now, takesCommands) {
     `;
 }
 
-function renderOptionsPopover(session, { isPopout }) {
-    return `
-        <div class="ag-pop-section">
-            <div class="ag-pop-label">Conversation detail</div>
-            <hk-segmented class="hk-segmented" data-verbosity value="${esc(session.verbosity)}" aria-label="Conversation verbosity">
-                <button type="button" data-value="quiet">Quiet</button>
-                <button type="button" data-value="standard">Standard</button>
-                <button type="button" data-value="full">Full</button>
-            </hk-segmented>
-        </div>
-
-        <div class="ag-pop-section ag-pop-row-between">
-            <div>
-                <div class="ag-pop-row-title">Automations</div>
-                <div class="hk-note">Allow auto-switch & reset resume</div>
-            </div>
-            <hk-switch class="hk-switch" data-auto-switch ${session.exemptFromAutomations ? '' : 'checked'} label="Allow automations on this session"></hk-switch>
-        </div>
-
-        ${!isPopout ? `
-            <hr class="ag-pop-sep">
-            <div class="ag-pop-menu-list">
-                <button type="button" class="ag-pop-menu-item" data-act="pop-out">
-                    ${iconSvg('leaves-app')}
-                    <span>Pop out into own window</span>
-                </button>
-            </div>
-        ` : ''}
-
-        ${session.state === 'working' ? `
-            <hr class="ag-pop-sep">
-            <div class="ag-pop-menu-list">
-                <button type="button" class="ag-pop-menu-item" data-act="interrupt">
-                    ${iconSvg('pause')}
-                    <span>Interrupt current turn</span>
-                </button>
-            </div>
-        ` : ''}
-    `;
-}
+// --- Session Notices (limits, countdowns, failed resume, terminal handoff) -----------------------
 
 function renderSessionNotices({ session, state, acc, firstReadyOther, countdown, sharedCdCount, stoppedSameAccount, now }) {
     const parts = [];
@@ -648,67 +1246,248 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, countdown,
     return parts.join('');
 }
 
-function renderStreamItem(item, session, cli) {
-    const v = session.verbosity;
+// --- Conversation Stream Rendering (Grouped timelines, Clean summary, Markdown, Changed files) ---
 
-    if (item.kind === 'user') {
-        return `
-            <article class="ag-msg ag-msg-user" data-user-msg-id="${esc(item.id)}">
-                <div class="ag-user-bubble">
-                    <div class="ag-msg-body">${esc(item.text)}</div>
-                    ${item.files?.length || item.images?.length ? `
-                        <div class="ag-file-refs">
-                            ${(item.files ?? []).map(f => `<span class="ag-file-pill">@${esc(f)}</span>`).join('')}
-                            ${(item.images ?? []).map(img => `<span class="ag-file-pill">${iconSvg('view-cards')} ${esc(img)}</span>`).join('')}
-                        </div>
-                    ` : ''}
+function summarizeExploreGroup(items) {
+    let reads = 0;
+    let searches = 0;
+    let other = 0;
+    for (const it of items) {
+        if (it.name === 'Read') reads++;
+        else if (it.name === 'Grep' || it.name === 'Glob' || it.name === 'Search' || it.name === 'Find') searches++;
+        else other++;
+    }
+    const bits = [];
+    if (reads) bits.push(`${reads} ${reads === 1 ? 'file' : 'files'}`);
+    if (searches) bits.push(`${searches} ${searches === 1 ? 'search' : 'searches'}`);
+    if (other) bits.push(`${other} ${other === 1 ? 'check' : 'checks'}`);
+    return `Explored ${bits.join(', ')}`;
+}
+
+function renderStreamBody(session, cli, transcript, now) {
+    const items = session.items ?? [];
+    const out = [];
+    const isCleanFold = transcript.preset === 'clean' && !transcript.showThinking && !transcript.expandDiffs;
+
+    // Track diffs seen since the last user prompt so we can show a per-turn changed-files pill.
+    let turnDiffs = [];
+    let i = 0;
+
+    while (i < items.length) {
+        const item = items[i];
+
+        if (item.kind === 'user') {
+            turnDiffs = [];
+            out.push(renderUserItem(item, cli));
+            i++;
+            continue;
+        }
+
+        // Clean preset: fold consecutive work steps (thinking, tool, subagent, diff) into one crisp summary pill.
+        if (isCleanFold && ['thinking', 'tool', 'subagent', 'diff'].includes(item.kind)) {
+            const run = [];
+            while (i < items.length && ['thinking', 'tool', 'subagent', 'diff'].includes(items[i].kind)) {
+                if (items[i].kind === 'diff') turnDiffs.push(items[i]);
+                run.push(items[i]);
+                i++;
+            }
+            const groupId = `clean-${run[0].id}`;
+            const open = expandedGroups.has(groupId);
+            const toolCount = run.filter(x => x.kind === 'tool' || x.kind === 'subagent').length;
+            const diffCount = run.filter(x => x.kind === 'diff').length;
+            const thoughtCount = run.filter(x => x.kind === 'thinking').length;
+            const bits = [];
+            if (toolCount) bits.push(`${toolCount} ${toolCount === 1 ? 'step' : 'steps'}`);
+            if (diffCount) bits.push(`${diffCount} ${diffCount === 1 ? 'edit' : 'edits'}`);
+            if (thoughtCount && !bits.length) bits.push('thought');
+
+            out.push(`
+                <div class="ag-work-group ${open ? 'open' : ''}">
+                    <button type="button" class="ag-work-pill" data-toggle-group="${esc(groupId)}" aria-expanded="${open}">
+                        <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
+                        <span class="ag-work-pill-title">Worked</span>
+                        <span class="hk-note">${esc(bits.join(' · ') || `${run.length} steps`)}</span>
+                    </button>
+                    ${open ? `<div class="ag-work-rail">${run.map(sub => renderSingleWorkItem(sub, transcript)).join('')}</div>` : ''}
                 </div>
-                <div class="ag-msg-hover-bar">
-                    <span class="hk-note hk-figures">${esc(fmtClock(item.time))}</span>
-                    ${cli.supportsRewind && item.rewindable ? `
-                        <button type="button" class="ag-inline-act" data-rewind-to="${esc(item.id)}">
-                            ${iconSvg('reset')}
-                            Rewind here
+            `);
+            continue;
+        }
+
+        // Group consecutive exploratory tools (Read, Grep, Glob, etc.) when groupTools is enabled.
+        if (transcript.groupTools && item.kind === 'tool' && EXPLORATORY_TOOLS.has(item.name)) {
+            const run = [];
+            while (i < items.length && items[i].kind === 'tool' && EXPLORATORY_TOOLS.has(items[i].name)) {
+                run.push(items[i]);
+                i++;
+            }
+            if (run.length >= 2) {
+                const groupId = `exp-${run[0].id}`;
+                const open = transcript.preset === 'raw' || expandedGroups.has(groupId);
+                out.push(`
+                    <div class="ag-work-group ${open ? 'open' : ''}">
+                        <button type="button" class="ag-work-pill" data-toggle-group="${esc(groupId)}" aria-expanded="${open}">
+                            <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
+                            <span class="ag-work-pill-title">${esc(summarizeExploreGroup(run))}</span>
+                            <span class="hk-note ag-truncate">${esc(run.map(r => r.arg.split('/').pop()).slice(0, 3).join(', '))}</span>
                         </button>
-                    ` : ''}
-                </div>
-            </article>
-        `;
+                        ${open ? `<div class="ag-work-rail">${run.map(sub => renderSingleWorkItem(sub, transcript)).join('')}</div>` : ''}
+                    </div>
+                `);
+                continue;
+            }
+            out.push(renderSingleWorkItem(run[0], transcript));
+            continue;
+        }
+
+        if (item.kind === 'diff') {
+            turnDiffs.push(item);
+            out.push(renderDiffItem(item, transcript));
+            i++;
+            continue;
+        }
+
+        if (item.kind === 'assistant') {
+            out.push(renderAssistantItem(item, cli, transcript, turnDiffs));
+            turnDiffs = [];
+            i++;
+            continue;
+        }
+
+        out.push(renderSingleWorkItem(item, transcript));
+        i++;
     }
 
-    if (item.kind === 'assistant') {
-        const tok = item.turnTokens;
-        return `
-            <article class="ag-msg ag-msg-assistant ${item.streaming ? 'streaming' : ''}">
-                <div class="ag-msg-body">${esc(item.text)}</div>
-                <div class="ag-msg-hover-bar">
-                    <span class="hk-note hk-figures">${esc(fmtClock(item.time))}</span>
-                    ${item.streaming ? '<span class="ag-streaming-dot">Streaming…</span>' : ''}
-                    ${tok && (tok.input || tok.output) ? `
-                        <span class="hk-note hk-figures">${fmtTokens(tok.input)} in · ${fmtTokens(tok.output)} out · ${fmtTokens(tok.cacheRead)} cached</span>
-                    ` : ''}
-                    ${cli.supportsRewind && item.rewindable ? `
-                        <button type="button" class="ag-inline-act" data-rewind-to="${esc(item.id)}">
-                            ${iconSvg('reset')}
-                            Rewind here
-                        </button>
-                    ` : ''}
-                </div>
-            </article>
-        `;
+    // If a turn ended with diffs (before an assistant summary) still show nothing duplicate;
+    // when session is actively working, render a live elapsed activity footer.
+    if (session.state === 'working') {
+        const started = session.activeStepStartedAt ?? (now - 12 * 1000);
+        out.push(`
+            <div class="ag-live-working" aria-live="polite">
+                <span class="ag-working-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                <span>${esc(session.activeStepLabel || 'Working')}</span>
+                <span class="hk-note hk-figures" data-live-elapsed="${started}">${esc(fmtElapsed(now - started))}</span>
+            </div>
+        `);
     }
+
+    return out.filter(Boolean).join('');
+}
+
+function renderUserItem(item, cli) {
+    return `
+        <article class="ag-msg ag-msg-user" data-user-msg-id="${esc(item.id)}">
+            <div class="ag-user-card">
+                <div class="ag-user-text">${esc(item.text)}</div>
+                ${item.files?.length || item.images?.length ? `
+                    <div class="ag-file-refs">
+                        ${(item.files ?? []).map(f => `<span class="ag-file-pill">@${esc(f)}</span>`).join('')}
+                        ${(item.images ?? []).map(img => `<span class="ag-file-pill">${iconSvg('view-cards')} ${esc(img)}</span>`).join('')}
+                    </div>
+                ` : ''}
+            </div>
+            <div class="ag-msg-hover-bar">
+                <span class="hk-note hk-figures">${esc(fmtClock(item.time))}</span>
+                <button type="button" class="ag-inline-act" data-copy-text="${esc(item.text)}" title="Copy prompt">
+                    ${iconSvg('content')}
+                    Copy
+                </button>
+                ${cli.supportsRewind && item.rewindable ? `
+                    <button type="button" class="ag-inline-act" data-rewind-to="${esc(item.id)}">
+                        ${iconSvg('reset')}
+                        Rewind here
+                    </button>
+                ` : ''}
+            </div>
+        </article>
+    `;
+}
+
+function renderAssistantItem(item, cli, transcript, turnDiffs = []) {
+    const tok = item.turnTokens;
+    const totalAdded = turnDiffs.reduce((a, d) => a + (d.added || 0), 0);
+    const totalRemoved = turnDiffs.reduce((a, d) => a + (d.removed || 0), 0);
+    const cachePct = tok && (tok.input + tok.cacheRead) > 0
+        ? Math.round((tok.cacheRead / (tok.input + tok.cacheRead)) * 100)
+        : null;
+
+    return `
+        <article class="ag-msg ag-msg-assistant ${item.streaming ? 'streaming' : ''}">
+            <div class="ag-md-body">${renderMarkdown(item.text)}</div>
+            ${turnDiffs.length ? `
+                <div class="ag-turn-files-bar">
+                    <button type="button" class="ag-turn-files-pill" data-jump-diff="${esc(turnDiffs[0].id)}" title="Jump to modified files">
+                        ${iconSvg('edit')}
+                        <span>${turnDiffs.length} ${turnDiffs.length === 1 ? 'file' : 'files'} changed</span>
+                        <span class="hk-figures ag-diff-stats"><span class="ag-good-text">+${totalAdded}</span> <span class="ag-danger-text">−${totalRemoved}</span></span>
+                    </button>
+                </div>
+            ` : ''}
+            <div class="ag-msg-hover-bar ${transcript.showTurnStats ? 'always-shown' : ''}">
+                <span class="hk-note hk-figures">${esc(fmtClock(item.time))}</span>
+                ${item.streaming ? '<span class="ag-streaming-dot">Streaming…</span>' : ''}
+                ${tok && (tok.input || tok.output) ? `
+                    <span class="hk-note hk-figures">${fmtTokens(tok.input)} in · ${fmtTokens(tok.output)} out${cachePct !== null ? ` · ${cachePct}% cached` : ''}</span>
+                ` : ''}
+                <button type="button" class="ag-inline-act" data-copy-text="${esc(item.text)}" title="Copy response as Markdown">
+                    ${iconSvg('content')}
+                    Copy
+                </button>
+                ${cli.supportsRewind && item.rewindable ? `
+                    <button type="button" class="ag-inline-act" data-rewind-to="${esc(item.id)}">
+                        ${iconSvg('reset')}
+                        Rewind here
+                    </button>
+                ` : ''}
+            </div>
+        </article>
+    `;
+}
+
+function renderDiffItem(item, transcript) {
+    const isExpanded = transcript.expandDiffs || transcript.preset === 'raw' || expandedDiffs.has(item.id);
+    const showAll = isExpanded || item.lines.length <= 12;
+    const shownLines = showAll ? item.lines : item.lines.slice(0, 12);
+    const rawDiff = item.lines.join('\n');
+
+    return `
+        <div class="ag-diff-card" data-diff-card="${esc(item.id)}">
+            <div class="ag-diff-head">
+                <span class="ag-mono ag-truncate" title="${esc(item.file)}">${esc(item.file)}</span>
+                <span class="hk-figures ag-diff-stats ag-push-end">
+                    <span class="ag-good-text">+${item.added}</span>
+                    <span class="ag-danger-text">−${item.removed}</span>
+                </span>
+                <button type="button" class="ag-micro-pill" data-copy-text="${esc(item.file)}" title="Copy file path">Path</button>
+                <button type="button" class="ag-micro-pill" data-copy-text="${esc(rawDiff)}" title="Copy diff">Copy</button>
+            </div>
+            <pre class="ag-diff-body">${shownLines.map((line, idx) => {
+                const cls = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : '';
+                const ln = cls === 'hunk' ? '··' : String(idx + 1).padStart(2, ' ');
+                return `<span class="ag-diff-line ${cls}"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
+            }).join('\n')}</pre>
+            ${item.lines.length > 12 && !transcript.expandDiffs && transcript.preset !== 'raw' ? `
+                <button type="button" class="ag-diff-more" data-toggle-diff="${esc(item.id)}">
+                    ${showAll ? 'Show less' : `Show all ${item.lines.length} lines`}
+                </button>
+            ` : ''}
+        </div>
+    `;
+}
+
+function renderSingleWorkItem(item, transcript) {
+    const isRaw = transcript.preset === 'raw';
 
     if (item.kind === 'thinking') {
-        if (v === 'quiet') return '';
-        const open = v === 'full' || expandedItems.has(item.id);
+        const open = isRaw || transcript.showThinking || expandedItems.has(item.id);
         return `
-            <div class="ag-fold ${open ? 'open' : ''}">
+            <div class="ag-fold ag-fold-thinking ${open ? 'open' : ''}">
                 <button type="button" class="ag-fold-line" data-toggle-item="${esc(item.id)}" aria-expanded="${open}">
                     <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
-                    <span class="ag-fold-kind">Thought</span>
+                    <span class="ag-fold-kind">Thought${item.duration ? ` · ${esc(item.duration)}` : ''}</span>
                     <span class="ag-fold-summary">${esc(item.summary)}</span>
                 </button>
-                ${open ? `<div class="ag-fold-body ag-thinking-body">${esc(item.text)}</div>` : ''}
+                ${open ? `<div class="ag-fold-body ag-thinking-body">${renderMarkdown(item.text)}</div>` : ''}
             </div>
         `;
     }
@@ -734,20 +1513,27 @@ function renderStreamItem(item, session, cli) {
     }
 
     if (item.kind === 'tool') {
-        const open = v === 'full' || expandedItems.has(item.id);
+        const open = isRaw || expandedItems.has(item.id);
+        const isShell = item.name === 'Bash' || item.name === 'Terminal' || item.name === 'Shell';
         return `
-            <div class="ag-fold ${open ? 'open' : ''}">
+            <div class="ag-fold ${isShell ? 'ag-fold-shell' : ''} ${open ? 'open' : ''}">
                 <button type="button" class="ag-fold-line" data-toggle-item="${esc(item.id)}" aria-expanded="${open}">
                     <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
                     <span class="ag-tool-name">${esc(item.name)}</span>
                     <span class="ag-fold-summary ag-mono">${esc(item.arg)}</span>
-                    <span class="hk-note hk-figures ag-push-end">${esc(item.duration)}</span>
+                    <span class="hk-note hk-figures ag-push-end">${esc(item.duration || '')}</span>
                 </button>
                 ${open ? `
                     <div class="ag-fold-body">
-                        <div class="ag-code-label">Input</div>
+                        <div class="ag-code-label-row">
+                            <span class="ag-code-label">Input</span>
+                            <button type="button" class="ag-micro-pill" data-copy-text="${esc(item.input)}">Copy</button>
+                        </div>
                         <pre class="ag-code-block">${esc(item.input)}</pre>
-                        <div class="ag-code-label">Output</div>
+                        <div class="ag-code-label-row">
+                            <span class="ag-code-label">Output</span>
+                            <button type="button" class="ag-micro-pill" data-copy-text="${esc(item.output)}">Copy</button>
+                        </div>
                         <pre class="ag-code-block ag-code-scroll">${esc(item.output)}</pre>
                     </div>
                 ` : ''}
@@ -756,9 +1542,9 @@ function renderStreamItem(item, session, cli) {
     }
 
     if (item.kind === 'subagent') {
-        const open = v === 'full' || expandedItems.has(item.id);
+        const open = isRaw || expandedItems.has(item.id);
         return `
-            <div class="ag-fold ${open ? 'open' : ''}">
+            <div class="ag-fold ag-fold-subagent ${open ? 'open' : ''}">
                 <button type="button" class="ag-fold-line" data-toggle-item="${esc(item.id)}" aria-expanded="${open}">
                     <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
                     <span class="ag-tool-name">Subagent · ${esc(item.role)}</span>
@@ -783,39 +1569,7 @@ function renderStreamItem(item, session, cli) {
         `;
     }
 
-    if (item.kind === 'diff') {
-        if (v === 'quiet' && !expandedItems.has(item.id)) {
-            return `
-                <button type="button" class="ag-fold-line" data-toggle-item="${esc(item.id)}">
-                    <span class="ag-fold-chevron">${iconSvg('edit')}</span>
-                    <span class="ag-mono">${esc(item.file)}</span>
-                    <span class="hk-figures ag-diff-stats ag-push-end"><span class="ag-good-text">+${item.added}</span> <span class="ag-danger-text">−${item.removed}</span></span>
-                </button>
-            `;
-        }
-        const showAll = v === 'full' || expandedDiffs.has(item.id) || item.lines.length <= 14;
-        const shownLines = showAll ? item.lines : item.lines.slice(0, 14);
-        return `
-            <div class="ag-diff-card">
-                <div class="ag-diff-head">
-                    <span class="ag-mono">${esc(item.file)}</span>
-                    <span class="hk-figures ag-diff-stats ag-push-end">
-                        <span class="ag-good-text">+${item.added}</span>
-                        <span class="ag-danger-text">−${item.removed}</span>
-                    </span>
-                </div>
-                <pre class="ag-diff-body">${shownLines.map(line => {
-                    const cls = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : '';
-                    return `<span class="ag-diff-line ${cls}">${esc(line)}</span>`;
-                }).join('\n')}</pre>
-                ${item.lines.length > 14 && v !== 'full' ? `
-                    <button type="button" class="ag-diff-more" data-toggle-diff="${esc(item.id)}">
-                        ${showAll ? 'Show less' : `Show all ${item.lines.length} lines`}
-                    </button>
-                ` : ''}
-            </div>
-        `;
-    }
+    if (item.kind === 'diff') return renderDiffItem(item, transcript);
 
     if (item.kind === 'compaction') {
         return `
@@ -841,7 +1595,7 @@ function renderStreamItem(item, session, cli) {
     }
 
     if (item.kind === 'unknown') {
-        if (v !== 'full') return '';
+        if (!isRaw) return '';
         return `
             <div class="ag-unknown-card">
                 <div class="ag-unknown-head">
@@ -917,6 +1671,8 @@ function renderStreamItem(item, session, cli) {
     return '';
 }
 
+// --- Composer ------------------------------------------------------------------------------------
+
 function buildSuggestHtml(draft, session, cli, acc) {
     const commands = acc?.offer.commands ?? [];
     const files = session.filesInFolder ?? [];
@@ -933,7 +1689,7 @@ function buildSuggestHtml(draft, session, cli, acc) {
                 `).join('') : `
                     <div class="ag-suggest-warn">
                         ${iconSvg('fault')}
-                        <span><strong>${esc(slashMatch)}</strong> is not available in structured mode. Use <strong>Open in real CLI</strong> from the account menu.</span>
+                        <span><strong>${esc(slashMatch)}</strong> is not available in structured mode. Use <strong>Open in real CLI</strong> from the session menu.</span>
                     </div>
                 `}
             </div>
@@ -1004,11 +1760,11 @@ function renderComposer({
                                 ${iconSvg('opens-here')}
                             </button>
                             <button type="button" class="ag-quiet-select" data-menu="${esc(idEffortMenu)}" ${takesCommands ? '' : 'disabled'} title="Reasoning effort">
-                                <span>${esc(session.effort)}</span>
+                                <span>${esc(effortLabel(session.effort))}</span>
                                 ${iconSvg('opens-here')}
                             </button>
                             <button type="button" class="ag-quiet-select" data-menu="${esc(idModeMenu)}" ${takesCommands ? '' : 'disabled'} title="Permission mode">
-                                <span>${esc(session.permissionMode)}</span>
+                                <span>${esc(permissionModeLabel(session.permissionMode))}</span>
                                 ${iconSvg('opens-here')}
                             </button>
                             <button type="button" class="ag-micro-btn" data-act="attach-image" ${takesCommands ? '' : 'disabled'} title="Attach image">
@@ -1017,13 +1773,13 @@ function renderComposer({
                         </div>
 
                         <div class="ag-composer-right">
-                            <span class="ag-context-pill hk-figures ${contextWarn ? 'warn' : ''}" title="${fmtNumber(session.contextUsed)} / ${fmtNumber(session.contextMax)} tokens · ${fmtPercent(session.cacheShare)} cached">
+                            <button type="button" class="ag-context-pill hk-figures ${contextWarn ? 'warn' : ''}" data-act="open-context" title="Open context overview (${fmtNumber(session.contextUsed)} / ${fmtNumber(session.contextMax)} tokens · ${fmtPercent(session.cacheShare)} cached)">
                                 <svg class="ag-ring" viewBox="0 0 16 16" aria-hidden="true">
                                     <circle class="ag-ring-track" cx="8" cy="8" r="6" />
                                     <circle class="ag-ring-fill" cx="8" cy="8" r="6" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOffset.toFixed(1)}" />
                                 </svg>
                                 <span>${contextPct}%</span>
-                            </span>
+                            </button>
                             ${session.state === 'working' ? `
                                 <button type="button" class="hk-button small" data-act="interrupt" title="Interrupt turn">
                                     ${iconSvg('pause')}
@@ -1041,18 +1797,20 @@ function renderComposer({
     `;
 }
 
-function wireJumpRail(host) {
-    const rail = host.querySelector('[data-jump-rail]');
+// --- Scroll, Jump Rail & Event Wiring ------------------------------------------------------------
+
+function wireJumpRailAndScroll(host, paneId, sessionId) {
     const streamEl = host.querySelector('[data-stream]');
+    const latestBtn = host.querySelector('[data-jump-latest]');
+    const rail = host.querySelector('[data-jump-rail]');
     const wrapEl = host.querySelector('.ag-stream-wrap');
     const previewEl = host.querySelector('[data-jump-preview]');
     const previewMeta = host.querySelector('[data-jump-preview-meta]');
     const previewText = host.querySelector('[data-jump-preview-text]');
-    if (!rail || !streamEl || !wrapEl) return;
+    if (!streamEl) return;
 
-    const dotBtns = [...rail.querySelectorAll('[data-jump-msg]')];
+    const dotBtns = rail ? [...rail.querySelectorAll('[data-jump-msg]')] : [];
     const userEls = dotBtns.map(b => streamEl.querySelector(`[data-user-msg-id="${CSS.escape(b.dataset.jumpMsg)}"]`));
-    if (dotBtns.length < 2) return;
 
     let pinnedUntil = 0;
     let rafId = 0;
@@ -1066,14 +1824,17 @@ function wireJumpRail(host) {
         }
     };
 
-    const syncActiveFromScroll = () => {
+    const syncScroll = () => {
         rafId = 0;
-        if (performance.now() < pinnedUntil) return;
+        const distFromBottom = streamEl.scrollHeight - (streamEl.scrollTop + streamEl.clientHeight);
+        const atBottom = distFromBottom <= 48;
+        scrollStateByPane.set(paneId, { sessionId, atBottom, scrollTop: streamEl.scrollTop });
+        latestBtn?.classList.toggle('is-shown', !atBottom && streamEl.scrollHeight > streamEl.clientHeight + 80);
+
+        if (dotBtns.length < 2 || performance.now() < pinnedUntil) return;
         const streamRect = streamEl.getBoundingClientRect();
-        const atBottom = streamEl.scrollTop > 0
-            && (streamEl.scrollTop + streamEl.clientHeight >= streamEl.scrollHeight - 8);
         let activeIdx = 0;
-        if (atBottom) {
+        if (distFromBottom <= 10) {
             activeIdx = userEls.length - 1;
         } else {
             const cutoff = streamRect.top + Math.min(140, streamRect.height * 0.35);
@@ -1088,9 +1849,15 @@ function wireJumpRail(host) {
     };
 
     streamEl.addEventListener('scroll', () => {
-        if (!rafId) rafId = requestAnimationFrame(syncActiveFromScroll);
+        if (!rafId) rafId = requestAnimationFrame(syncScroll);
     }, { passive: true });
-    requestAnimationFrame(syncActiveFromScroll);
+    requestAnimationFrame(syncScroll);
+
+    latestBtn?.addEventListener('click', () => {
+        streamEl.scrollTo({ top: streamEl.scrollHeight, behavior: 'smooth' });
+    });
+
+    if (!rail || !wrapEl || dotBtns.length < 2) return;
 
     const showPreview = btn => {
         if (!previewEl || !previewMeta || !previewText) return;
@@ -1105,10 +1872,7 @@ function wireJumpRail(host) {
         const clampedTop = Math.max(10, Math.min(wrapRect.height - prevH - 10, idealTop));
         previewEl.style.top = `${Math.round(clampedTop)}px`;
     };
-
-    const hidePreview = () => {
-        previewEl?.classList.remove('is-shown');
-    };
+    const hidePreview = () => previewEl?.classList.remove('is-shown');
 
     for (let i = 0; i < dotBtns.length; i++) {
         const btn = dotBtns[i];
@@ -1128,22 +1892,126 @@ function wireJumpRail(host) {
             setTimeout(() => target.classList.remove('is-jump-target'), 950);
         });
     }
-
     rail.addEventListener('pointerleave', hidePreview);
+}
+
+function wireInspectorCardDrag(host, store) {
+    const listEl = host.querySelector('[data-inspector-cards]');
+    if (!listEl) return;
+    let draggingCardId = null;
+
+    const clearMarkers = () => {
+        for (const c of listEl.querySelectorAll('.ag-insp-card')) {
+            c.classList.remove('is-dragging', 'drop-before', 'drop-after');
+        }
+    };
+
+    for (const card of listEl.querySelectorAll('.ag-insp-card')) {
+        card.addEventListener('dragstart', e => {
+            // Only drag card when grabbing card header, not buttons/inputs inside body.
+            if (e.target.closest('.ag-insp-card-body')) {
+                e.preventDefault();
+                return;
+            }
+            draggingCardId = card.dataset.inspCard;
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('application/x-agora-insp-card', draggingCardId);
+            card.classList.add('is-dragging');
+        });
+        card.addEventListener('dragend', () => {
+            draggingCardId = null;
+            clearMarkers();
+        });
+        card.addEventListener('dragover', e => {
+            if (!draggingCardId || draggingCardId === card.dataset.inspCard) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            const rect = card.getBoundingClientRect();
+            const before = e.clientY < rect.top + rect.height / 2;
+            card.classList.toggle('drop-before', before);
+            card.classList.toggle('drop-after', !before);
+        });
+        card.addEventListener('dragleave', () => {
+            card.classList.remove('drop-before', 'drop-after');
+        });
+        card.addEventListener('drop', e => {
+            if (!draggingCardId) return;
+            const targetId = card.dataset.inspCard;
+            if (!targetId || draggingCardId === targetId) return;
+            e.preventDefault();
+            const rect = card.getBoundingClientRect();
+            const before = e.clientY < rect.top + rect.height / 2;
+            const movedId = draggingCardId;
+            draggingCardId = null;
+            clearMarkers();
+
+            store.update(s => {
+                const order = [...(s.ui.inspectorCardOrder ?? Object.keys(INSPECTOR_CARDS))];
+                const fromIdx = order.indexOf(movedId);
+                if (fromIdx < 0) return;
+                order.splice(fromIdx, 1);
+                let toIdx = order.indexOf(targetId);
+                if (toIdx < 0) toIdx = order.length;
+                if (!before) toIdx += 1;
+                order.splice(toIdx, 0, movedId);
+                s.ui.inspectorCardOrder = order;
+            });
+            say('Inspector card order updated');
+        });
+    }
 }
 
 function wireSessionViewEvents(host, session, store, actions, ctx) {
     const {
-        paneId, idAccountPop, idOptionsPop, idModelMenu, idEffortMenu, idModeMenu,
+        paneId, idAccountPop, idTitlePop, idInspCustomize, idModelMenu, idEffortMenu, idModeMenu,
         onInteract, onClosePane, onToggleMaximize, onDockBack,
     } = ctx;
 
     const accountPop = host.querySelector(`#${CSS.escape(idAccountPop)}`);
-    const optionsPop = host.querySelector(`#${CSS.escape(idOptionsPop)}`);
+    const titlePop = host.querySelector(`#${CSS.escape(idTitlePop)}`);
+    const inspCustPop = host.querySelector(`#${CSS.escape(idInspCustomize)}`);
     const findBar = host.querySelector('[data-find-bar]');
     const findInput = host.querySelector('[data-find-input]');
 
-    wireJumpRail(host);
+    wireJumpRailAndScroll(host, paneId, session.id);
+    wireInspectorCardDrag(host, store);
+
+    // Inline click-to-rename on session title.
+    const beginInlineRename = () => {
+        const wrap = host.querySelector(`[data-title-wrap="${CSS.escape(paneId)}"]`);
+        if (!wrap || wrap.querySelector('.ag-pane-title-input')) return;
+        const input = host.ownerDocument.createElement('input');
+        input.type = 'text';
+        input.className = 'ag-pane-title-input';
+        input.value = session.title;
+        input.setAttribute('aria-label', 'Rename session');
+        wrap.innerHTML = '';
+        wrap.append(input);
+        input.focus();
+        input.select();
+
+        let finished = false;
+        const finish = save => {
+            if (finished) return;
+            finished = true;
+            const next = input.value.trim();
+            if (save && next && next !== session.title) {
+                actions.renameSession(session.id, next);
+            } else {
+                store.update(() => {});
+            }
+        };
+        input.addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+            else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+        });
+        input.addEventListener('blur', () => finish(true));
+    };
+
+    host.querySelector(`[data-pane-title-btn="${CSS.escape(paneId)}"]`)?.addEventListener('click', e => {
+        e.stopPropagation();
+        beginInlineRename();
+    });
 
     const closeFind = () => {
         const st = getFindState(paneId);
@@ -1185,7 +2053,8 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
 
     const closeAllPops = () => {
         if (accountPop) close(accountPop, 'pick');
-        if (optionsPop) close(optionsPop, 'pick');
+        if (titlePop) close(titlePop, 'pick');
+        if (inspCustPop) close(inspCustPop, 'pick');
     };
 
     const doInterrupt = () => {
@@ -1230,6 +2099,128 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     };
 
     host.addEventListener('click', e => {
+        const copyBtn = e.target.closest('[data-copy-text]');
+        if (copyBtn) {
+            e.stopPropagation();
+            const text = copyBtn.dataset.copyText;
+            copyText(text, 'Copied');
+            const labelSpan = copyBtn.querySelector('span');
+            if (labelSpan) {
+                const orig = labelSpan.textContent;
+                labelSpan.textContent = 'Copied';
+                setTimeout(() => { if (labelSpan.isConnected) labelSpan.textContent = orig; }, 1200);
+            }
+            return;
+        }
+
+        const wrapBtn = e.target.closest('[data-code-wrap]');
+        if (wrapBtn) {
+            const block = wrapBtn.closest('[data-code-block]');
+            const on = block?.classList.toggle('is-wrapped');
+            wrapBtn.classList.toggle('is-active', Boolean(on));
+            return;
+        }
+
+        const jumpDiffBtn = e.target.closest('[data-jump-diff]');
+        if (jumpDiffBtn) {
+            const diffId = jumpDiffBtn.dataset.jumpDiff;
+            const streamEl = host.querySelector('[data-stream]');
+            let card = host.querySelector(`[data-diff-card="${CSS.escape(diffId)}"]`);
+            if (!card) {
+                // If folded inside Clean mode, unfold its group first.
+                expandedDiffs.add(diffId);
+                for (const el of host.querySelectorAll('[data-toggle-group]')) {
+                    expandedGroups.add(el.dataset.toggleGroup);
+                }
+                store.update(() => {});
+                requestAnimationFrame(() => {
+                    const retry = host.querySelector(`[data-diff-card="${CSS.escape(diffId)}"]`);
+                    retry?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                });
+                return;
+            }
+            if (streamEl && card) {
+                const targetTop = streamEl.scrollTop + (card.getBoundingClientRect().top - streamEl.getBoundingClientRect().top) - 20;
+                streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+                card.classList.remove('is-jump-target');
+                void card.offsetWidth;
+                card.classList.add('is-jump-target');
+                setTimeout(() => card.classList.remove('is-jump-target'), 950);
+            }
+            return;
+        }
+
+        const presetBtn = e.target.closest('[data-transcript-preset]');
+        if (presetBtn) {
+            const key = presetBtn.dataset.transcriptPreset;
+            const def = TRANSCRIPT_PRESETS[key];
+            if (!def) return;
+            store.update(s => {
+                const target = s.sessions.find(x => x.id === session.id);
+                if (!target) return;
+                target.transcript = {
+                    preset: key,
+                    showThinking: def.showThinking,
+                    groupTools: def.groupTools,
+                    expandDiffs: def.expandDiffs,
+                    showTurnStats: def.showTurnStats,
+                };
+            });
+            say(`Transcript view: ${def.label}`);
+            return;
+        }
+
+        const moveSecBtn = e.target.closest('[data-move-section]');
+        if (moveSecBtn) {
+            const secId = moveSecBtn.dataset.moveSection || null;
+            closeAllPops();
+            actions.moveSessionToSection(session.id, secId);
+            return;
+        }
+
+        const inspCollapseBtn = e.target.closest('[data-insp-collapse]');
+        if (inspCollapseBtn) {
+            const cid = inspCollapseBtn.dataset.inspCollapse;
+            store.update(s => {
+                const set = new Set(s.ui.inspectorCollapsedCards ?? []);
+                if (set.has(cid)) set.delete(cid);
+                else set.add(cid);
+                s.ui.inspectorCollapsedCards = [...set];
+            });
+            return;
+        }
+
+        const inspMoveBtn = e.target.closest('[data-insp-move]');
+        if (inspMoveBtn) {
+            const cid = inspMoveBtn.dataset.inspMove;
+            const dir = Number(inspMoveBtn.dataset.dir);
+            store.update(s => {
+                const order = [...(s.ui.inspectorCardOrder ?? Object.keys(INSPECTOR_CARDS))];
+                const hidden = new Set(s.ui.inspectorHiddenCards ?? []);
+                const visible = order.filter(id => !hidden.has(id));
+                const vi = visible.indexOf(cid);
+                const nextVi = vi + dir;
+                if (vi < 0 || nextVi < 0 || nextVi >= visible.length) return;
+                const swapWith = visible[nextVi];
+                const ai = order.indexOf(cid);
+                const bi = order.indexOf(swapWith);
+                [order[ai], order[bi]] = [order[bi], order[ai]];
+                s.ui.inspectorCardOrder = order;
+            });
+            return;
+        }
+
+        const rmDirBtn = e.target.closest('[data-remove-dir]');
+        if (rmDirBtn) {
+            const idx = Number(rmDirBtn.dataset.removeDir);
+            store.update(s => {
+                const target = s.sessions.find(x => x.id === session.id);
+                if (target?.attachedFolders) target.attachedFolders.splice(idx, 1);
+            });
+            say('Detached folder from session');
+            return;
+        }
+
         const actBtn = e.target.closest('[data-act]');
         if (actBtn) {
             const act = actBtn.dataset.act;
@@ -1237,6 +2228,73 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 const st = getFindState(paneId);
                 if (st.open) closeFind();
                 else openSessionFind(host, paneId);
+                return;
+            }
+            if (act === 'toggle-inspector') {
+                actions.toggleInspector(paneId);
+                return;
+            }
+            if (act === 'open-context') {
+                closeAllPops();
+                openContextDialog(host.ownerDocument, session, store);
+                return;
+            }
+            if (act === 'rename-session') {
+                closeAllPops();
+                beginInlineRename();
+                return;
+            }
+            if (act === 'toggle-pin') {
+                closeAllPops();
+                actions.togglePinSession(session.id);
+                return;
+            }
+            if (act === 'toggle-unread') {
+                closeAllPops();
+                actions.toggleUnreadSession(session.id);
+                return;
+            }
+            if (act === 'new-section-for-session') {
+                closeAllPops();
+                actions.promptNewSection(session.id);
+                return;
+            }
+            if (act === 'fork-session') {
+                closeAllPops();
+                actions.forkSession(session.id);
+                return;
+            }
+            if (act === 'copy-folder') {
+                closeAllPops();
+                copyText(session.folder, 'Copied folder path');
+                return;
+            }
+            if (act === 'add-attached-dir') {
+                const samples = ['workspaces/house-style', 'workspaces/northstar/packages/shared', 'workspaces/northstar/docs'];
+                store.update(s => {
+                    const target = s.sessions.find(x => x.id === session.id);
+                    if (!target) return;
+                    if (!Array.isArray(target.attachedFolders)) target.attachedFolders = [];
+                    const pick = samples.find(p => p !== target.folder && !target.attachedFolders.includes(p))
+                        ?? `workspaces/extra-dir-${target.attachedFolders.length + 1}`;
+                    target.attachedFolders.push(pick);
+                });
+                say('Attached additional folder (--add-dir)');
+                return;
+            }
+            if (act === 'reset-inspector-cards') {
+                closeAllPops();
+                store.update(s => {
+                    s.ui.inspectorCardOrder = Object.keys(INSPECTOR_CARDS);
+                    s.ui.inspectorHiddenCards = [];
+                    s.ui.inspectorCollapsedCards = [];
+                });
+                say('Reset inspector cards');
+                return;
+            }
+            if (act === 'end-session') {
+                closeAllPops();
+                actions.endSession(session.id);
                 return;
             }
             if (act === 'close-pane') { onClosePane?.(); return; }
@@ -1264,6 +2322,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                     for (const it of target.items) if (it.streaming) it.streaming = false;
                     target.items.push({ id: `u-${Date.now()}`, kind: 'user', time: Date.now(), text, rewindable: true });
                     target.updatedAt = Date.now();
+                    target.activeStepStartedAt = Date.now();
                 });
                 say('Interrupted current turn and sent queued message');
                 return;
@@ -1333,6 +2392,15 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             return;
         }
 
+        const toggleGroupBtn = e.target.closest('[data-toggle-group]');
+        if (toggleGroupBtn) {
+            const id = toggleGroupBtn.dataset.toggleGroup;
+            if (expandedGroups.has(id)) expandedGroups.delete(id);
+            else expandedGroups.add(id);
+            store.update(() => {});
+            return;
+        }
+
         const toggleBtn = e.target.closest('[data-toggle-item]');
         if (toggleBtn) {
             const id = toggleBtn.dataset.toggleItem;
@@ -1361,6 +2429,10 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 const item = target.items.find(x => x.id === id);
                 if (item) item.resolved = act;
                 target.state = act === 'denied' ? 'idle' : 'working';
+                if (target.state === 'working') {
+                    target.activeStepStartedAt = Date.now();
+                    target.activeStepLabel = 'Running approved command';
+                }
                 target.waitingKind = null;
                 target.updatedAt = Date.now();
             });
@@ -1378,6 +2450,8 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 const item = target.items.find(x => x.id === id);
                 if (item) item.answered = label;
                 target.state = 'working';
+                target.activeStepStartedAt = Date.now();
+                target.activeStepLabel = 'Applying your answer';
                 target.waitingKind = null;
                 target.updatedAt = Date.now();
             });
@@ -1397,6 +2471,8 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 const item = target.items.find(x => x.id === id);
                 if (item) item.answered = text;
                 target.state = 'working';
+                target.activeStepStartedAt = Date.now();
+                target.activeStepLabel = 'Applying your answer';
                 target.waitingKind = null;
                 target.updatedAt = Date.now();
             });
@@ -1465,11 +2541,41 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         }
     });
 
-    host.querySelector('[data-verbosity]')?.addEventListener('change', e => {
-        store.update(s => {
-            const target = s.sessions.find(x => x.id === session.id);
-            if (target) target.verbosity = e.detail.value;
+    // Transcript independent checkboxes.
+    for (const cb of host.querySelectorAll('[data-transcript-flag]')) {
+        cb.addEventListener('change', () => {
+            const flag = cb.dataset.transcriptFlag;
+            const checked = cb.checked;
+            store.update(s => {
+                const target = s.sessions.find(x => x.id === session.id);
+                if (!target) return;
+                target.transcript = { ...normalizeTranscript(target), [flag]: checked };
+            });
         });
+    }
+
+    // Inspector card visibility checkboxes.
+    for (const cb of host.querySelectorAll('[data-insp-visible]')) {
+        cb.addEventListener('change', () => {
+            const cid = cb.dataset.inspVisible;
+            const show = cb.checked;
+            store.update(s => {
+                const hidden = new Set(s.ui.inspectorHiddenCards ?? []);
+                if (show) hidden.delete(cid);
+                else hidden.add(cid);
+                s.ui.inspectorHiddenCards = [...hidden];
+            });
+        });
+    }
+
+    host.querySelector('[data-insp-auto-wide]')?.addEventListener('change', e => {
+        const on = e.detail.value;
+        store.update(s => {
+            s.ui.inspectorAutoOpenWide = on;
+            // Clear explicit per-pane overrides so the new default applies cleanly.
+            s.ui.inspectorOpenByPane = {};
+        });
+        say(on ? 'Inspector will auto-open on wide panes' : 'Inspector closed by default');
     });
 
     host.querySelector('[data-auto-switch]')?.addEventListener('change', e => {
@@ -1502,7 +2608,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             const target = s.sessions.find(x => x.id === session.id);
             if (target) target.effort = e.detail.value;
         });
-        say(`Effort set to ${e.detail.value}`);
+        say(`Effort set to ${effortLabel(e.detail.value)}`);
     });
 
     host.querySelector(`#${CSS.escape(idModeMenu)}`)?.addEventListener('change', e => {
@@ -1510,7 +2616,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             const target = s.sessions.find(x => x.id === session.id);
             if (target) target.permissionMode = e.detail.value;
         });
-        say(`Permission mode set to ${e.detail.value}`);
+        say(`Permission mode set to ${permissionModeLabel(e.detail.value)}`);
     });
 
     const inputEl = host.querySelector('[data-composer-input]');
@@ -1531,6 +2637,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         if (!text && !images.length) return;
         composerDrafts.set(session.id, '');
         composerAttachments.set(session.id, []);
+        scrollStateByPane.set(paneId, { sessionId: session.id, atBottom: true, scrollTop: 9e9 });
         store.update(s => {
             const target = s.sessions.find(x => x.id === session.id);
             if (!target) return;
@@ -1547,6 +2654,8 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                     rewindable: true,
                 });
                 target.state = 'working';
+                target.activeStepStartedAt = Date.now();
+                target.activeStepLabel = 'Thinking';
                 target.updatedAt = Date.now();
             }
         });
@@ -1565,7 +2674,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     });
 }
 
-/** Updates wall-clock countdown labels and progress bars in place every second without rerendering. */
+/** Updates wall-clock countdown labels, live elapsed timers, and progress bars without rerendering. */
 export function tickLiveCountdowns(root, store) {
     const state = store.get();
     const now = Date.now();
@@ -1573,6 +2682,10 @@ export function tickLiveCountdowns(root, store) {
     for (const el of root.querySelectorAll('[data-live-reset]')) {
         const ts = Number(el.dataset.liveReset);
         if (ts) el.textContent = `Resets in ${fmtRemaining(ts, now)}`;
+    }
+    for (const el of root.querySelectorAll('[data-live-elapsed]')) {
+        const ts = Number(el.dataset.liveElapsed);
+        if (ts) el.textContent = fmtElapsed(now - ts);
     }
     for (const cd of state.countdowns) {
         if (!cd.active) continue;

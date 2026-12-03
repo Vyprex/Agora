@@ -108,6 +108,55 @@ function mountShell(appEl, store, actions) {
                 </div>
             </div>
         </dialog>
+
+        <dialog class="hk-dialog ag-shortcuts-dialog" id="shortcuts-dialog" aria-labelledby="shortcuts-dialog-title">
+            <div class="hk-dialog-body">
+                <div class="hk-dialog-head">
+                    <h2 class="hk-dialog-title" id="shortcuts-dialog-title">Keyboard shortcuts</h2>
+                    <button type="button" class="hk-icon-button small" data-close aria-label="Close">${iconSvg('close')}</button>
+                </div>
+                <div class="ag-shortcuts-grid">
+                    <div class="ag-shortcuts-group">
+                        <div class="ag-shortcuts-head">Workspace</div>
+                        <div class="ag-shortcut-row"><span>Toggle sessions drawer</span><kbd class="ag-kbd">Ctrl+B</kbd></div>
+                        <div class="ag-shortcut-row"><span>Quick jump</span><kbd class="ag-kbd">Ctrl+K</kbd></div>
+                        <div class="ag-shortcut-row"><span>Toggle inspector</span><kbd class="ag-kbd">Ctrl+I</kbd></div>
+                        <div class="ag-shortcut-row"><span>Single pane</span><kbd class="ag-kbd">Alt+1</kbd></div>
+                        <div class="ag-shortcut-row"><span>Two columns</span><kbd class="ag-kbd">Alt+2</kbd></div>
+                        <div class="ag-shortcut-row"><span>Two rows</span><kbd class="ag-kbd">Alt+3</kbd></div>
+                        <div class="ag-shortcut-row"><span>2×2 grid</span><kbd class="ag-kbd">Alt+4</kbd></div>
+                    </div>
+                    <div class="ag-shortcuts-group">
+                        <div class="ag-shortcuts-head">Active session &amp; list</div>
+                        <div class="ag-shortcut-row"><span>Find in session</span><kbd class="ag-kbd">Ctrl+F</kbd></div>
+                        <div class="ag-shortcut-row"><span>Rename session</span><kbd class="ag-kbd">R</kbd></div>
+                        <div class="ag-shortcut-row"><span>Pin or unpin session</span><kbd class="ag-kbd">P</kbd></div>
+                        <div class="ag-shortcut-row"><span>Mark read or unread</span><kbd class="ag-kbd">U</kbd></div>
+                        <div class="ag-shortcut-row"><span>Move focused drawer item</span><kbd class="ag-kbd">Shift+↑ / ↓</kbd></div>
+                        <div class="ag-shortcut-row"><span>Send / new line in box</span><kbd class="ag-kbd">Enter / Shift+Enter</kbd></div>
+                        <div class="ag-shortcut-row"><span>Show this sheet</span><kbd class="ag-kbd">?</kbd></div>
+                    </div>
+                </div>
+                <div class="hk-dialog-actions">
+                    <button type="button" class="hk-button primary" data-close>Done</button>
+                </div>
+            </div>
+        </dialog>
+
+        <dialog class="hk-dialog ag-section-dialog" id="new-section-dialog" aria-labelledby="new-section-title">
+            <form class="hk-dialog-body" id="new-section-form">
+                <div class="hk-dialog-head">
+                    <h2 class="hk-dialog-title" id="new-section-title">New section</h2>
+                    <button type="button" class="hk-icon-button small" data-close aria-label="Close">${iconSvg('close')}</button>
+                </div>
+                <p class="hk-note" id="new-section-desc">Group related sessions in the drawer. You can drag sessions into it or reorder sections any time.</p>
+                <input type="text" class="ag-dialog-input" id="new-section-input" placeholder="e.g. Auth & release" maxlength="40" autocomplete="off" required>
+                <div class="hk-dialog-actions">
+                    <button type="button" class="hk-button" data-close>Cancel</button>
+                    <button type="submit" class="hk-button primary">Create section</button>
+                </div>
+            </form>
+        </dialog>
     `;
 
     for (const link of appEl.querySelectorAll('[data-shell-bar] a[data-route]')) {
@@ -139,6 +188,18 @@ function mountShell(appEl, store, actions) {
         const dialog = appEl.querySelector('#quit-dialog');
         closeDialog(dialog, 'done');
         say('All managed CLI processes ended cleanly; terminal sessions left running');
+    });
+
+    const secForm = appEl.querySelector('#new-section-form');
+    secForm?.addEventListener('submit', e => {
+        e.preventDefault();
+        const dialog = appEl.querySelector('#new-section-dialog');
+        const input = appEl.querySelector('#new-section-input');
+        const name = input?.value.trim();
+        if (!name) return;
+        const assignSessionId = dialog?.dataset.assignSessionId || null;
+        closeDialog(dialog, 'done');
+        actions.createSection(name, assignSessionId);
     });
 
     drawQuickJumpResults(appEl, store, actions, '');
@@ -215,7 +276,7 @@ function drawQuickJumpResults(appEl, store, actions, query) {
     }
 
     const matchedSessions = state.sessions.filter(s => {
-        if (!q) return s.state !== 'ended';
+        if (!q) return s.state !== 'ended' || Boolean(s.failedResume);
         return `${s.title} ${s.repoLabel} ${s.folder} ${s.branch} ${s.model}`.toLowerCase().includes(q);
     }).slice(0, 6);
 
@@ -311,4 +372,19 @@ export function openNextScreenNote(appEl, title, description) {
     appEl.querySelector('#next-screen-title').textContent = title;
     appEl.querySelector('#next-screen-desc').textContent = description;
     openDialog(dialog);
+}
+
+export function openShortcutsDialog(appEl) {
+    const dialog = appEl.querySelector('#shortcuts-dialog');
+    if (dialog) openDialog(dialog);
+}
+
+export function openNewSectionDialog(appEl, sessionId = null) {
+    const dialog = appEl.querySelector('#new-section-dialog');
+    const input = appEl.querySelector('#new-section-input');
+    if (!dialog || !input) return;
+    dialog.dataset.assignSessionId = sessionId || '';
+    input.value = '';
+    openDialog(dialog);
+    requestAnimationFrame(() => input.focus());
 }

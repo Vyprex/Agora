@@ -1,9 +1,9 @@
-// Screen 1: Sessions workspace — smooth-sliding collapsible sessions drawer + strict 2x2 (/4)
-// snapped tiling canvas (empty slots that keep sibling panes steady on close, clean 2x2 hairline
-// blueprint drop preview, clamped draggable dividers, maximize/restore, and pop-outs).
+// Screen 1: Sessions workspace — resizable, smooth-sliding sessions drawer (By status / By project,
+// Pinned & custom sections, drag & Shift+Arrow reorder, right-click context menu, Customize view
+// popover, unread dots) + strict 2x2 (/4) snapped tiling canvas.
 
 import { iconSvg } from '../house-kit/icons.js';
-import { say } from '../house-kit/layers.js';
+import { close, say } from '../house-kit/layers.js';
 import { esc, fmtRemaining, stateTone } from '../format.js';
 import { renderSessionView } from '../session-view.js';
 import {
@@ -24,7 +24,15 @@ import {
     tiledSessionIds,
 } from '../workspace.js';
 
-let activeDrag = null; // { sessionId, fromPaneId, canvasMode }
+const DRAWER_MIN_W = 220;
+const DRAWER_MAX_W = 420;
+const DRAWER_DEFAULT_W = 276;
+
+let activeDrag = null; // { kind: 'session' | 'section' | 'project', ... }
+let savedDrawerScrollTop = 0;
+let pendingFocusSelector = null;
+let openContextMenuEl = null;
+let cleanupContextMenuListeners = null;
 
 const CANVAS_ZONE_LABELS = {
     'top-left': 'Top-left',
@@ -38,24 +46,226 @@ const CANVAS_ZONE_LABELS = {
     'bottom-right': 'Bottom-right',
 };
 
-function startSessionDrag(state, sessionId, fromPaneId) {
+function clampDrawerWidth(w) {
+    const n = Number(w);
+    if (!Number.isFinite(n)) return DRAWER_DEFAULT_W;
+    return Math.round(Math.max(DRAWER_MIN_W, Math.min(DRAWER_MAX_W, n)));
+}
+
+function pinSvg() {
+    return `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1V4H8v1a1 1 0 0 1 1 1z"/></svg>`;
+}
+
+function branchSvg() {
+    return `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`;
+}
+
+function startSessionDrag(state, sessionId, fromPaneId, fromGroupKey = null) {
     const occupied = listOccupiedPanes(state.ui.layout);
     const draggingSole = occupied.length === 1 && occupied[0].sessionId === sessionId;
     const canvasMode = !state.ui.layout || draggingSole;
-    activeDrag = { sessionId, fromPaneId, canvasMode };
+    activeDrag = { kind: 'session', sessionId, fromPaneId, fromGroupKey, canvasMode };
     document.body.classList.add('ag-dragging-session');
     document.body.classList.toggle('ag-dragging-canvas-mode', canvasMode);
 }
 
-function endSessionDrag(root = document) {
+function startGroupDrag(kind, id) {
+    activeDrag = { kind, id };
+}
+
+function endDrag(root = document) {
     activeDrag = null;
     document.body.classList.remove('ag-dragging-session', 'ag-dragging-canvas-mode');
     clearDropHighlights(root);
 }
 
-window.addEventListener('dragend', () => endSessionDrag(document));
+window.addEventListener('dragend', () => endDrag(document));
+
+function closeRowContextMenu() {
+    if (cleanupContextMenuListeners) {
+        cleanupContextMenuListeners();
+        cleanupContextMenuListeners = null;
+    }
+    if (openContextMenuEl) {
+        openContextMenuEl.remove();
+        openContextMenuEl = null;
+    }
+}
+
+function reorderIdList(ids, fromId, toId, placeAfter) {
+    if (fromId === toId) return ids;
+    const next = ids.filter(id => id !== fromId);
+    let idx = next.indexOf(toId);
+    if (idx < 0) return [...next, fromId];
+    if (placeAfter) idx += 1;
+    next.splice(idx, 0, fromId);
+    return next;
+}
+
+function shiftIdInList(ids, targetId, delta) {
+    const idx = ids.indexOf(targetId);
+    if (idx < 0) return null;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= ids.length) return null;
+    const copy = [...ids];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(nextIdx, 0, moved);
+    return copy;
+}
+
+function sortByGroupOrder(items, orderIds) {
+    if (!Array.isArray(orderIds) || !orderIds.length) return items;
+    const rank = new Map(orderIds.map((id, i) => [id, i]));
+    return [...items].sort((a, b) => {
+        const ra = rank.has(a.id) ? rank.get(a.id) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(b.id) ? rank.get(b.id) : Number.MAX_SAFE_INTEGER;
+        return ra - rb;
+    });
+}
+
+function isLiveSession(session) {
+    return session.state !== 'ended' || Boolean(session.failedResume);
+}
+
+function filteredLiveSessions(state) {
+    const cli = state.ui.sessionCliFilter;
+    return state.sessions.filter(s => isLiveSession(s) && (cli === 'all' || s.cli === cli));
+}
+
+function shortAttentionTag(session, activeCountdowns, now) {
+    const cd = session.countdownId ? activeCountdowns.get(session.countdownId) : null;
+    if (cd) return fmtRemaining(cd.endsAt, now);
+    if (session.continueAtReset) return fmtRemaining(session.continueAtReset.resetsAt, now);
+    if (session.state === 'waiting') return session.waitingKind === 'permission' ? 'Permission' : 'Question';
+    if (session.state === 'stopped-limit') return 'Limit';
+    if (session.failedResume) return 'Failed';
+    return '';
+}
+
+function buildDrawerGroups(state, list) {
+    const groups = [];
+    const collapsedGroups = state.ui.collapsedGroups ?? {};
+    const orderByGroup = state.ui.sessionOrderByGroup ?? {};
+    const customSections = Array.isArray(state.ui.customSections) ? state.ui.customSections : [];
+    const customIds = new Set(customSections.map(s => s.id));
+
+    const pinned = list.filter(s => s.pinned);
+    if (pinned.length) {
+        groups.push({
+            key: 'pinned',
+            kind: 'pinned',
+            label: 'Pinned',
+            collapsed: Boolean(collapsedGroups.pinned),
+            warn: false,
+            draggableGroup: false,
+            deletable: false,
+            sessions: sortByGroupOrder(pinned, orderByGroup.pinned),
+        });
+    }
+
+    for (const sec of customSections) {
+        const key = `sec:${sec.id}`;
+        const items = list.filter(s => !s.pinned && s.sectionId === sec.id);
+        groups.push({
+            key,
+            kind: 'section',
+            sectionId: sec.id,
+            label: sec.name,
+            collapsed: Boolean(sec.collapsed),
+            warn: false,
+            draggableGroup: true,
+            deletable: true,
+            sessions: sortByGroupOrder(items, orderByGroup[key]),
+        });
+    }
+
+    const rest = list.filter(s => !s.pinned && (!s.sectionId || !customIds.has(s.sectionId)));
+
+    if (state.ui.drawerGrouping === 'project') {
+        const byProject = new Map();
+        for (const s of rest) {
+            const label = s.repoLabel || 'Other';
+            if (!byProject.has(label)) byProject.set(label, []);
+            byProject.get(label).push(s);
+        }
+        const savedOrder = Array.isArray(state.ui.projectGroupOrder) ? state.ui.projectGroupOrder : [];
+        const keys = [...byProject.keys()].sort((a, b) => {
+            const ia = savedOrder.indexOf(a);
+            const ib = savedOrder.indexOf(b);
+            if (ia !== -1 && ib !== -1) return ia - ib;
+            if (ia !== -1) return -1;
+            if (ib !== -1) return 1;
+            return a.localeCompare(b);
+        });
+        for (const repo of keys) {
+            const key = `proj:${repo}`;
+            groups.push({
+                key,
+                kind: 'project',
+                projectKey: repo,
+                label: repo,
+                collapsed: Boolean(collapsedGroups[key]),
+                warn: false,
+                draggableGroup: true,
+                deletable: false,
+                sessions: sortByGroupOrder(byProject.get(repo), orderByGroup[key]),
+            });
+        }
+    } else {
+        const needs = [];
+        const working = [];
+        const ready = [];
+        for (const s of rest) {
+            if (s.state === 'waiting' || s.state === 'stopped-limit' || s.failedResume) needs.push(s);
+            else if (s.state === 'working' || s.state === 'starting') working.push(s);
+            else ready.push(s);
+        }
+        if (needs.length) {
+            groups.push({
+                key: 'status:needs',
+                kind: 'status',
+                label: 'Needs you',
+                collapsed: Boolean(collapsedGroups['status:needs']),
+                warn: true,
+                draggableGroup: false,
+                deletable: false,
+                sessions: sortByGroupOrder(needs, orderByGroup['status:needs']),
+            });
+        }
+        if (working.length) {
+            groups.push({
+                key: 'status:working',
+                kind: 'status',
+                label: 'Working',
+                collapsed: Boolean(collapsedGroups['status:working']),
+                warn: false,
+                draggableGroup: false,
+                deletable: false,
+                sessions: sortByGroupOrder(working, orderByGroup['status:working']),
+            });
+        }
+        if (ready.length) {
+            groups.push({
+                key: 'status:ready',
+                kind: 'status',
+                label: 'Ready',
+                collapsed: Boolean(collapsedGroups['status:ready']),
+                warn: false,
+                draggableGroup: false,
+                deletable: false,
+                sessions: sortByGroupOrder(ready, orderByGroup['status:ready']),
+            });
+        }
+    }
+
+    return groups;
+}
 
 export function renderSessionsScreen(container, store, actions) {
+    closeRowContextMenu();
+    const prevDrawerList = container.querySelector('.ag-drawer-list');
+    if (prevDrawerList) savedDrawerScrollTop = prevDrawerList.scrollTop;
+
     const state = store.get();
     if (state.ui.protoScenario === 'empty') {
         container.innerHTML = `
@@ -80,14 +290,18 @@ export function renderSessionsScreen(container, store, actions) {
     }
 
     const drawerOpen = state.ui.drawerOpen;
+    const drawerWidth = clampDrawerWidth(state.ui.drawerWidth);
     const tiledIds = tiledSessionIds(state.ui.layout);
     const poppedIds = new Set(state.ui.poppedOutIds);
     const slotCount = countPanes(state.ui.layout);
+    const list = filteredLiveSessions(state);
+    const groups = buildDrawerGroups(state, list);
 
     container.innerHTML = `
-        <div class="ag-sessions-workspace ${drawerOpen ? 'drawer-open' : 'drawer-closed'}">
+        <div class="ag-sessions-workspace ${drawerOpen ? 'drawer-open' : 'drawer-closed'}" style="--ag-drawer-w: ${drawerWidth}px">
             <div class="ag-drawer-wrap">
-                ${renderDrawer(state, tiledIds, poppedIds)}
+                ${renderDrawer(state, groups, tiledIds, poppedIds)}
+                <div class="ag-drawer-resizer" id="ag-drawer-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sessions drawer" title="Drag to resize · Double-click to reset"></div>
             </div>
 
             <section class="ag-canvas-wrap" aria-label="Session workspace">
@@ -110,55 +324,51 @@ export function renderSessionsScreen(container, store, actions) {
             <button type="button" data-value="claude">Claude Code</button>
             <button type="button" data-value="agy">agy</button>
         </hk-menu>
+
+        <hk-popover id="drawer-view-popover" class="hk-popover ag-view-popover" label="Customize view">
+            ${renderCustomizeViewPopover(state)}
+        </hk-popover>
     `;
 
-    wireDrawerEvents(container, store, actions);
+    const nextDrawerList = container.querySelector('.ag-drawer-list');
+    if (nextDrawerList) nextDrawerList.scrollTop = savedDrawerScrollTop;
+
+    wireDrawerEvents(container, store, actions, groups);
+    wireDrawerResizer(container, store);
     wireCanvasDropLayer(container, store, actions);
 
     const canvasEl = container.querySelector('#ag-canvas');
     renderWorkspaceCanvas(canvasEl, store, actions, slotCount);
+
+    if (pendingFocusSelector) {
+        const sel = pendingFocusSelector;
+        pendingFocusSelector = null;
+        requestAnimationFrame(() => container.querySelector(sel)?.focus());
+    }
 }
 
-function filteredSessions(state) {
-    const cli = state.ui.sessionCliFilter;
-    return state.sessions.filter(s => cli === 'all' || s.cli === cli);
-}
-
-function shortAttentionTag(session, activeCountdowns, now) {
-    const cd = session.countdownId ? activeCountdowns.get(session.countdownId) : null;
-    if (cd) return fmtRemaining(cd.endsAt, now);
-    if (session.continueAtReset) return fmtRemaining(session.continueAtReset.resetsAt, now);
-    if (session.state === 'waiting') return session.waitingKind === 'permission' ? 'Permission' : 'Question';
-    if (session.state === 'stopped-limit') return 'Limit';
-    if (session.failedResume) return 'Failed';
-    return '';
-}
-
-function renderDrawer(state, tiledIds, poppedIds) {
+function renderDrawer(state, groups, tiledIds, poppedIds) {
     const accountsById = new Map(state.accounts.map(a => [a.id, a]));
     const activeCountdowns = new Map(state.countdowns.filter(c => c.active).map(c => [c.id, c]));
     const now = Date.now();
-    const list = filteredSessions(state);
-
-    const needs = [];
-    const active = [];
-    const ended = [];
-    for (const s of list) {
-        if (s.state === 'waiting' || s.state === 'stopped-limit' || s.failedResume) needs.push(s);
-        else if (s.state === 'ended') ended.push(s);
-        else active.push(s);
-    }
-
+    const liveTotal = state.sessions.filter(isLiveSession).length;
     const cliFiltered = state.ui.sessionCliFilter !== 'all';
+    const density = state.ui.drawerDensity === 'compact' ? 'compact' : 'comfortable';
+    const hasAnyRows = groups.some(g => g.sessions.length > 0) || groups.some(g => g.kind === 'section');
 
     return `
-        <aside class="ag-drawer" aria-label="Sessions list">
+        <aside class="ag-drawer density-${density}" aria-label="Sessions list">
             <div class="ag-drawer-head">
-                <span class="ag-drawer-title">Sessions</span>
-                <span class="hk-list-count">${state.sessions.length}</span>
+                <div class="ag-drawer-title-pair">
+                    <span class="ag-drawer-title">Sessions</span>
+                    <span class="hk-list-count hk-figures">${liveTotal}</span>
+                </div>
                 <div class="ag-drawer-head-actions">
                     <button type="button" class="hk-icon-button small ${cliFiltered ? 'ag-icon-lit' : ''}" data-menu="drawer-cli-menu" title="Filter by CLI" aria-label="Filter by CLI">
                         ${iconSvg('filter')}
+                    </button>
+                    <button type="button" class="hk-icon-button small" data-menu="drawer-view-popover" title="Customize view &amp; layouts" aria-label="Customize view">
+                        ${iconSvg('view-rows')}
                     </button>
                     <button type="button" class="hk-icon-button small" id="btn-new-session" title="New session" aria-label="New session">
                         ${iconSvg('add')}
@@ -167,42 +377,54 @@ function renderDrawer(state, tiledIds, poppedIds) {
             </div>
 
             <div class="ag-drawer-list hk-scroll">
-                ${needs.length ? `
-                    <div class="ag-drawer-group">
-                        <div class="ag-drawer-group-head warn">Needs you <span class="hk-figures">${needs.length}</span></div>
-                        ${needs.map(s => renderDrawerRow(s, state, accountsById, activeCountdowns, tiledIds, poppedIds, now)).join('')}
-                    </div>
-                ` : ''}
+                ${groups.map(group => renderDrawerGroup(group, state, accountsById, activeCountdowns, tiledIds, poppedIds, now)).join('')}
 
-                ${active.length ? `
-                    <div class="ag-drawer-group">
-                        <div class="ag-drawer-group-head">Running <span class="hk-figures">${active.length}</span></div>
-                        ${active.map(s => renderDrawerRow(s, state, accountsById, activeCountdowns, tiledIds, poppedIds, now)).join('')}
-                    </div>
-                ` : ''}
-
-                ${ended.length ? `
-                    <div class="ag-drawer-group">
-                        <button type="button" class="ag-drawer-group-toggle" id="btn-toggle-ended" aria-expanded="${state.ui.endedGroupOpen}">
-                            ${iconSvg(state.ui.endedGroupOpen ? 'opens-here' : 'opens-screen')}
-                            <span>Ended today</span>
-                            <span class="hk-figures">${ended.length}</span>
-                        </button>
-                        ${state.ui.endedGroupOpen ? ended.map(s => renderDrawerRow(s, state, accountsById, activeCountdowns, tiledIds, poppedIds, now)).join('') : ''}
-                    </div>
-                ` : ''}
-
-                ${!needs.length && !active.length && !ended.length ? `
-                    <div class="hk-empty"><p class="hk-note">No matching sessions.</p></div>
+                ${!hasAnyRows ? `
+                    <div class="hk-empty"><p class="hk-note">No matching live sessions.</p></div>
                 ` : ''}
             </div>
 
-            <div class="ag-drawer-hint">Drag onto any area, half, or corner</div>
+            <div class="ag-drawer-hint">Drag to tile or reorder · Right-click for options</div>
         </aside>
     `;
 }
 
-function renderDrawerRow(session, state, accountsById, activeCountdowns, tiledIds, poppedIds, now) {
+function renderDrawerGroup(group, state, accountsById, activeCountdowns, tiledIds, poppedIds, now) {
+    const dragAttrs = group.draggableGroup
+        ? `draggable="true" data-drag-group-kind="${esc(group.kind)}" data-drag-group-id="${esc(group.kind === 'section' ? group.sectionId : group.projectKey)}"`
+        : '';
+    const headerFocusAttr = group.kind === 'section'
+        ? `data-section-header="${esc(group.sectionId)}"`
+        : group.kind === 'project'
+            ? `data-project-header="${esc(group.projectKey)}"`
+            : `data-status-header="${esc(group.key)}"`;
+
+    return `
+        <div class="ag-drawer-group" data-drawer-group="${esc(group.key)}" data-group-kind="${esc(group.kind)}">
+            <div class="ag-drawer-group-bar ${group.warn ? 'warn' : ''}" data-group-drop-head="${esc(group.key)}" ${dragAttrs}>
+                <button type="button" class="ag-drawer-group-toggle ${group.warn ? 'warn' : ''}" data-toggle-group="${esc(group.key)}" ${headerFocusAttr} aria-expanded="${!group.collapsed}" title="${group.draggableGroup ? 'Click to collapse · Drag or Shift+↑/↓ to reorder' : 'Click to collapse or expand'}">
+                    ${group.draggableGroup ? `<span class="ag-group-grip" aria-hidden="true">${iconSvg('move-handle')}</span>` : ''}
+                    <span class="ag-group-chev">${iconSvg(group.collapsed ? 'opens-screen' : 'opens-here')}</span>
+                    ${group.kind === 'pinned' ? `<span class="ag-group-pin" aria-hidden="true">${pinSvg()}</span>` : ''}
+                    <span class="ag-group-name">${esc(group.label)}</span>
+                    <span class="hk-figures ag-group-count">${group.sessions.length}</span>
+                </button>
+                ${group.deletable ? `
+                    <button type="button" class="ag-group-del-btn" data-delete-section="${esc(group.sectionId)}" title="Delete section (keeps sessions)" aria-label="Delete section ${esc(group.label)}">
+                        ${iconSvg('close')}
+                    </button>
+                ` : ''}
+            </div>
+            ${!group.collapsed ? (
+                group.sessions.length
+                    ? group.sessions.map(s => renderDrawerRow(s, group.key, state, accountsById, activeCountdowns, tiledIds, poppedIds, now)).join('')
+                    : `<div class="ag-drawer-section-empty" data-group-empty-drop="${esc(group.key)}">Drop a session here</div>`
+            ) : ''}
+        </div>
+    `;
+}
+
+function renderDrawerRow(session, groupKey, state, accountsById, activeCountdowns, tiledIds, poppedIds, now) {
     const acc = accountsById.get(session.accountId);
     const cli = state.clis[session.cli];
     const tone = stateTone(session);
@@ -212,41 +434,297 @@ function renderDrawerRow(session, state, accountsById, activeCountdowns, tiledId
 
     return `
         <div
-            class="ag-drawer-row ${isTiled ? 'is-tiled' : ''}"
+            class="ag-drawer-row ${isTiled ? 'is-tiled' : ''} ${session.unread ? 'is-unread' : ''} ${session.pinned ? 'is-pinned' : ''}"
             draggable="true"
             data-drag-session="${esc(session.id)}"
             data-open-session="${esc(session.id)}"
+            data-row-group="${esc(groupKey)}"
             role="button"
             tabindex="0"
-            title="${esc(session.title)} — click to show/hide or drag onto the canvas"
+            title="${esc(session.title)} — click to show/hide, drag to tile or reorder, right-click for actions"
         >
             <div class="ag-drawer-row-top">
                 <span class="ag-state-dot tone-${tone}" aria-hidden="true"></span>
-                <span class="ag-drawer-row-title">${esc(session.title)}</span>
+                <span class="ag-drawer-row-title" data-row-title="${esc(session.id)}">${esc(session.title)}</span>
+                ${session.unread ? `<span class="ag-unread-dot" title="Unread activity" aria-label="Unread"></span>` : ''}
                 ${tag ? `<span class="ag-drawer-tag warn hk-figures" data-live-row-badge="${esc(session.id)}">${esc(tag)}</span>` : ''}
                 ${isPopped ? `<span class="ag-drawer-popped" title="Open in own window">${iconSvg('leaves-app')}</span>` : ''}
             </div>
             <div class="ag-drawer-row-sub">
                 <span>${esc(session.repoLabel)} · ${esc(cli.name)} · ${esc(acc?.name ?? 'Unknown')}</span>
-                <button type="button" class="ag-row-pop-btn" data-pop-row="${esc(session.id)}" title="Pop out into own window" aria-label="Pop out ${esc(session.title)}">
-                    ${iconSvg('leaves-app')}
-                </button>
+                <div class="ag-row-hover-acts">
+                    <button type="button" class="ag-row-pop-btn" data-pop-row="${esc(session.id)}" title="${isPopped ? 'Focus pop-out window' : 'Pop out into own window'}" aria-label="Pop out ${esc(session.title)}">
+                        ${iconSvg('leaves-app')}
+                    </button>
+                    <button type="button" class="ag-row-pop-btn" data-row-menu="${esc(session.id)}" title="Session actions" aria-label="More actions for ${esc(session.title)}">
+                        ${iconSvg('more')}
+                    </button>
+                </div>
             </div>
         </div>
     `;
 }
 
-function wireDrawerEvents(container, store, actions) {
-    container.querySelector('#btn-new-session')?.addEventListener('click', () => actions.openNewSessionStub());
+function renderCustomizeViewPopover(state) {
+    const grouping = state.ui.drawerGrouping === 'project' ? 'project' : 'status';
+    const density = state.ui.drawerDensity === 'compact' ? 'compact' : 'comfortable';
+    const width = state.ui.readingWidth === 'wide' ? 'wide' : 'focused';
 
-    container.querySelector('#btn-toggle-ended')?.addEventListener('click', () => {
-        store.update(s => { s.ui.endedGroupOpen = !s.ui.endedGroupOpen; });
-    });
+    return `
+        <div class="ag-pop-section">
+            <div class="ag-pop-label">Group sessions by</div>
+            <div class="hk-segmented ag-seg-full" role="radiogroup" aria-label="Group sessions by">
+                <button type="button" role="radio" aria-checked="${grouping === 'status'}" data-set-grouping="status">By status</button>
+                <button type="button" role="radio" aria-checked="${grouping === 'project'}" data-set-grouping="project">By project</button>
+            </div>
+        </div>
+
+        <div class="ag-pop-section">
+            <div class="ag-pop-label">List density</div>
+            <div class="hk-segmented ag-seg-full" role="radiogroup" aria-label="List density">
+                <button type="button" role="radio" aria-checked="${density === 'comfortable'}" data-set-density="comfortable">Comfortable</button>
+                <button type="button" role="radio" aria-checked="${density === 'compact'}" data-set-density="compact">Compact</button>
+            </div>
+        </div>
+
+        <div class="ag-pop-section">
+            <div class="ag-pop-label">Reading width</div>
+            <div class="hk-segmented ag-seg-full" role="radiogroup" aria-label="Reading width">
+                <button type="button" role="radio" aria-checked="${width === 'focused'}" data-set-reading-width="focused">Focused</button>
+                <button type="button" role="radio" aria-checked="${width === 'wide'}" data-set-reading-width="wide">Wide</button>
+            </div>
+        </div>
+
+        <hr class="ag-pop-sep">
+
+        <div class="ag-pop-section">
+            <div class="ag-pop-label">Workspace layout</div>
+            <div class="ag-layout-preset-grid">
+                <button type="button" class="ag-layout-preset-btn" data-layout-preset="1" title="Single pane (Alt+1)">
+                    <span class="ag-layout-glyph glyph-1" aria-hidden="true"><span></span></span>
+                    <span>Single</span>
+                    <kbd class="ag-kbd">Alt+1</kbd>
+                </button>
+                <button type="button" class="ag-layout-preset-btn" data-layout-preset="2-cols" title="Two columns (Alt+2)">
+                    <span class="ag-layout-glyph glyph-2c" aria-hidden="true"><span></span><span></span></span>
+                    <span>2 cols</span>
+                    <kbd class="ag-kbd">Alt+2</kbd>
+                </button>
+                <button type="button" class="ag-layout-preset-btn" data-layout-preset="2-rows" title="Two rows (Alt+3)">
+                    <span class="ag-layout-glyph glyph-2r" aria-hidden="true"><span></span><span></span></span>
+                    <span>2 rows</span>
+                    <kbd class="ag-kbd">Alt+3</kbd>
+                </button>
+                <button type="button" class="ag-layout-preset-btn" data-layout-preset="4-grid" title="2×2 grid (Alt+4)">
+                    <span class="ag-layout-glyph glyph-4g" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+                    <span>2×2</span>
+                    <kbd class="ag-kbd">Alt+4</kbd>
+                </button>
+            </div>
+        </div>
+
+        <hr class="ag-pop-sep">
+
+        <div class="ag-pop-menu-list">
+            <button type="button" class="ag-pop-menu-item" data-view-act="new-section">
+                ${iconSvg('add')}
+                <span>New custom section…</span>
+            </button>
+            <button type="button" class="ag-pop-menu-item" data-view-act="shortcuts">
+                ${iconSvg('info')}
+                <span>Keyboard shortcuts</span>
+                <kbd class="ag-kbd ag-push-end">?</kbd>
+            </button>
+        </div>
+    `;
+}
+
+function wireDrawerEvents(container, store, actions, groups) {
+    const viewPop = container.querySelector('#drawer-view-popover');
+
+    container.querySelector('#btn-new-session')?.addEventListener('click', () => actions.openNewSessionStub());
 
     container.querySelector('#drawer-cli-menu')?.addEventListener('change', e => {
         store.update(s => { s.ui.sessionCliFilter = e.detail.value; });
     });
 
+    // Customize view popover controls
+    for (const btn of container.querySelectorAll('[data-set-grouping]')) {
+        btn.addEventListener('click', () => {
+            const val = btn.dataset.setGrouping;
+            store.update(s => { s.ui.drawerGrouping = val; });
+        });
+    }
+    for (const btn of container.querySelectorAll('[data-set-density]')) {
+        btn.addEventListener('click', () => {
+            const val = btn.dataset.setDensity;
+            store.update(s => { s.ui.drawerDensity = val; });
+        });
+    }
+    for (const btn of container.querySelectorAll('[data-set-reading-width]')) {
+        btn.addEventListener('click', () => {
+            const val = btn.dataset.setReadingWidth;
+            store.update(s => { s.ui.readingWidth = val; });
+        });
+    }
+    for (const btn of container.querySelectorAll('[data-layout-preset]')) {
+        btn.addEventListener('click', () => {
+            if (viewPop) close(viewPop);
+            actions.applyLayout(btn.dataset.layoutPreset);
+        });
+    }
+    container.querySelector('[data-view-act="new-section"]')?.addEventListener('click', () => {
+        if (viewPop) close(viewPop);
+        actions.promptNewSection(null);
+    });
+    container.querySelector('[data-view-act="shortcuts"]')?.addEventListener('click', () => {
+        if (viewPop) close(viewPop);
+        actions.openShortcuts();
+    });
+
+    // Collapse / expand groups & keyboard Shift+Arrow reorder for sections / projects
+    const sectionOrderIds = () => (store.get().ui.customSections ?? []).map(s => s.id);
+    const projectOrderKeys = () => groups.filter(g => g.kind === 'project').map(g => g.projectKey);
+
+    for (const btn of container.querySelectorAll('[data-toggle-group]')) {
+        const groupKey = btn.dataset.toggleGroup;
+        btn.addEventListener('click', () => {
+            store.update(s => {
+                if (groupKey.startsWith('sec:')) {
+                    const secId = groupKey.slice(4);
+                    const sec = s.ui.customSections?.find(x => x.id === secId);
+                    if (sec) sec.collapsed = !sec.collapsed;
+                } else {
+                    if (!s.ui.collapsedGroups) s.ui.collapsedGroups = {};
+                    s.ui.collapsedGroups[groupKey] = !s.ui.collapsedGroups[groupKey];
+                }
+            });
+        });
+
+        btn.addEventListener('keydown', e => {
+            if (!e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+            const delta = e.key === 'ArrowUp' ? -1 : 1;
+            if (btn.dataset.sectionHeader) {
+                const secId = btn.dataset.sectionHeader;
+                const next = shiftIdInList(sectionOrderIds(), secId, delta);
+                if (!next) return;
+                e.preventDefault();
+                pendingFocusSelector = `[data-section-header="${CSS.escape(secId)}"]`;
+                store.update(s => {
+                    const byId = new Map(s.ui.customSections.map(x => [x.id, x]));
+                    s.ui.customSections = next.map(id => byId.get(id)).filter(Boolean);
+                });
+            } else if (btn.dataset.projectHeader) {
+                const projKey = btn.dataset.projectHeader;
+                const next = shiftIdInList(projectOrderKeys(), projKey, delta);
+                if (!next) return;
+                e.preventDefault();
+                pendingFocusSelector = `[data-project-header="${CSS.escape(projKey)}"]`;
+                store.update(s => { s.ui.projectGroupOrder = next; });
+            }
+        });
+    }
+
+    for (const delBtn of container.querySelectorAll('[data-delete-section]')) {
+        delBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            actions.deleteSection(delBtn.dataset.deleteSection);
+        });
+    }
+
+    // Group header drag (reorder custom sections & project groups) + session drop onto group header
+    for (const bar of container.querySelectorAll('[data-group-drop-head]')) {
+        const groupKey = bar.dataset.groupDropHead;
+        const dragKind = bar.dataset.dragGroupKind;
+        const dragId = bar.dataset.dragGroupId;
+
+        if (dragKind && dragId) {
+            bar.addEventListener('dragstart', e => {
+                startGroupDrag(dragKind, dragId);
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', `${dragKind}:${dragId}`);
+                bar.classList.add('is-dragging');
+            });
+            bar.addEventListener('dragend', () => {
+                bar.classList.remove('is-dragging');
+                endDrag(container);
+            });
+        }
+
+        bar.addEventListener('dragover', e => {
+            if (!activeDrag) return;
+            if (activeDrag.kind === 'session') {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                clearDrawerDropMarks(container);
+                bar.classList.add('is-drop-into');
+                return;
+            }
+            if (activeDrag.kind === dragKind && activeDrag.id !== dragId) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                clearDrawerDropMarks(container);
+                const rect = bar.getBoundingClientRect();
+                const after = e.clientY > rect.top + rect.height / 2;
+                bar.classList.add(after ? 'drop-after' : 'drop-before');
+            }
+        });
+
+        bar.addEventListener('dragleave', e => {
+            if (e.relatedTarget && bar.contains(e.relatedTarget)) return;
+            bar.classList.remove('is-drop-into', 'drop-before', 'drop-after');
+        });
+
+        bar.addEventListener('drop', e => {
+            if (!activeDrag) return;
+            if (activeDrag.kind === 'session') {
+                e.preventDefault();
+                const sid = activeDrag.sessionId;
+                endDrag(container);
+                moveSessionToGroup(store, groups, sid, groupKey, null, false);
+                return;
+            }
+            if (activeDrag.kind === dragKind && activeDrag.id !== dragId) {
+                e.preventDefault();
+                const rect = bar.getBoundingClientRect();
+                const after = e.clientY > rect.top + rect.height / 2;
+                const fromId = activeDrag.id;
+                endDrag(container);
+                if (dragKind === 'section') {
+                    const next = reorderIdList(sectionOrderIds(), fromId, dragId, after);
+                    store.update(s => {
+                        const byId = new Map(s.ui.customSections.map(x => [x.id, x]));
+                        s.ui.customSections = next.map(id => byId.get(id)).filter(Boolean);
+                    });
+                } else if (dragKind === 'project') {
+                    const next = reorderIdList(projectOrderKeys(), fromId, dragId, after);
+                    store.update(s => { s.ui.projectGroupOrder = next; });
+                }
+            }
+        });
+    }
+
+    // Empty custom-section drop box
+    for (const emptyDrop of container.querySelectorAll('[data-group-empty-drop]')) {
+        const groupKey = emptyDrop.dataset.groupEmptyDrop;
+        emptyDrop.addEventListener('dragover', e => {
+            if (activeDrag?.kind !== 'session') return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            clearDrawerDropMarks(container);
+            emptyDrop.classList.add('is-drop-into');
+        });
+        emptyDrop.addEventListener('dragleave', () => emptyDrop.classList.remove('is-drop-into'));
+        emptyDrop.addEventListener('drop', e => {
+            if (activeDrag?.kind !== 'session') return;
+            e.preventDefault();
+            const sid = activeDrag.sessionId;
+            endDrag(container);
+            moveSessionToGroup(store, groups, sid, groupKey, null, false);
+        });
+    }
+
+    // Row actions, click, keyboard Shift+Arrow reorder, drag-reorder, and right-click menu
     for (const btn of container.querySelectorAll('[data-pop-row]')) {
         btn.addEventListener('click', e => {
             e.stopPropagation();
@@ -254,24 +732,314 @@ function wireDrawerEvents(container, store, actions) {
         });
     }
 
-    for (const row of container.querySelectorAll('[data-open-session]')) {
-        const handleClick = () => actions.clickSession(row.dataset.openSession);
-        row.addEventListener('click', handleClick);
-        row.addEventListener('keydown', e => {
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); }
+    for (const btn of container.querySelectorAll('[data-row-menu]')) {
+        btn.addEventListener('click', e => {
+            e.stopPropagation();
+            const rect = btn.getBoundingClientRect();
+            openRowContextMenu(btn.dataset.rowMenu, rect.right, rect.bottom + 4, container, store, actions);
         });
+    }
+
+    const groupSessionsByKey = new Map(groups.map(g => [g.key, g.sessions.map(s => s.id)]));
+
+    for (const row of container.querySelectorAll('[data-open-session]')) {
+        const sid = row.dataset.openSession;
+        const groupKey = row.dataset.rowGroup;
+
+        row.addEventListener('click', e => {
+            if (e.target.closest('input, button')) return;
+            actions.clickSession(sid);
+        });
+
+        row.addEventListener('contextmenu', e => {
+            e.preventDefault();
+            openRowContextMenu(sid, e.clientX, e.clientY, container, store, actions);
+        });
+
+        row.addEventListener('keydown', e => {
+            if (e.target.closest('input')) return;
+            if (e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                const ids = groupSessionsByKey.get(groupKey) ?? [];
+                const next = shiftIdInList(ids, sid, e.key === 'ArrowUp' ? -1 : 1);
+                if (!next) return;
+                e.preventDefault();
+                pendingFocusSelector = `.ag-drawer-row[data-open-session="${CSS.escape(sid)}"]`;
+                store.update(s => {
+                    if (!s.ui.sessionOrderByGroup) s.ui.sessionOrderByGroup = {};
+                    s.ui.sessionOrderByGroup[groupKey] = next;
+                });
+                return;
+            }
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                actions.clickSession(sid);
+            }
+        });
+
         row.addEventListener('dragstart', e => {
-            const sid = row.dataset.dragSession;
-            startSessionDrag(store.get(), sid, null);
+            if (e.target.closest('input')) { e.preventDefault(); return; }
+            startSessionDrag(store.get(), sid, null, groupKey);
             e.dataTransfer.effectAllowed = 'move';
             e.dataTransfer.setData('text/plain', sid);
             row.classList.add('is-dragging');
         });
+
         row.addEventListener('dragend', () => {
             row.classList.remove('is-dragging');
-            endSessionDrag(container);
+            endDrag(container);
+        });
+
+        row.addEventListener('dragover', e => {
+            if (activeDrag?.kind !== 'session' || activeDrag.sessionId === sid) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            clearDrawerDropMarks(container);
+            const rect = row.getBoundingClientRect();
+            const after = e.clientY > rect.top + rect.height / 2;
+            row.classList.add(after ? 'drop-after' : 'drop-before');
+        });
+
+        row.addEventListener('dragleave', e => {
+            if (e.relatedTarget && row.contains(e.relatedTarget)) return;
+            row.classList.remove('drop-before', 'drop-after');
+        });
+
+        row.addEventListener('drop', e => {
+            if (activeDrag?.kind !== 'session' || activeDrag.sessionId === sid) return;
+            e.preventDefault();
+            const rect = row.getBoundingClientRect();
+            const after = e.clientY > rect.top + rect.height / 2;
+            const draggedId = activeDrag.sessionId;
+            endDrag(container);
+            moveSessionToGroup(store, groups, draggedId, groupKey, sid, after);
         });
     }
+}
+
+function moveSessionToGroup(store, groups, sessionId, targetGroupKey, targetSessionId, placeAfter) {
+    const group = groups.find(g => g.key === targetGroupKey);
+    const currentIds = group ? group.sessions.map(s => s.id) : [];
+
+    store.update(s => {
+        const sess = s.sessions.find(x => x.id === sessionId);
+        if (!sess) return;
+
+        if (targetGroupKey === 'pinned') {
+            sess.pinned = true;
+        } else if (targetGroupKey.startsWith('sec:')) {
+            sess.pinned = false;
+            sess.sectionId = targetGroupKey.slice(4);
+            const sec = s.ui.customSections?.find(x => x.id === sess.sectionId);
+            if (sec) sec.collapsed = false;
+        } else {
+            // Dropped into a natural status or project group: unpin & clear custom section.
+            sess.pinned = false;
+            sess.sectionId = null;
+        }
+
+        if (!s.ui.sessionOrderByGroup) s.ui.sessionOrderByGroup = {};
+        const baseIds = currentIds.includes(sessionId) ? currentIds : [...currentIds, sessionId];
+        s.ui.sessionOrderByGroup[targetGroupKey] = targetSessionId
+            ? reorderIdList(baseIds, sessionId, targetSessionId, placeAfter)
+            : baseIds;
+    });
+}
+
+function startDrawerInlineRename(container, sessionId, store, actions) {
+    const titleEl = container.querySelector(`[data-row-title="${CSS.escape(sessionId)}"]`);
+    const sess = store.get().sessions.find(s => s.id === sessionId);
+    if (!titleEl || !sess) return;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'ag-drawer-rename-input';
+    input.value = sess.title;
+    input.maxLength = 80;
+    input.setAttribute('aria-label', 'Rename session');
+    titleEl.replaceWith(input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = save => {
+        if (finished) return;
+        finished = true;
+        const val = input.value.trim();
+        if (save && val && val !== sess.title) {
+            actions.renameSession(sessionId, val);
+        } else {
+            store.update(() => {});
+        }
+    };
+
+    input.addEventListener('click', e => e.stopPropagation());
+    input.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+}
+
+function openRowContextMenu(sessionId, clientX, clientY, container, store, actions) {
+    closeRowContextMenu();
+    const state = store.get();
+    const session = state.sessions.find(s => s.id === sessionId);
+    if (!session) return;
+
+    const cli = state.clis[session.cli];
+    const isTiled = tiledSessionIds(state.ui.layout).has(sessionId);
+    const isPopped = state.ui.poppedOutIds.includes(sessionId);
+    const sections = Array.isArray(state.ui.customSections) ? state.ui.customSections : [];
+
+    const menu = document.createElement('div');
+    menu.className = 'ag-context-menu';
+    menu.id = 'ag-drawer-context-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', `Actions for ${session.title}`);
+
+    menu.innerHTML = `
+        <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="toggle-open">
+            ${iconSvg(isTiled ? 'close' : 'opens-screen')}
+            <span>${isPopped ? 'Focus pop-out window' : isTiled ? 'Hide from workspace' : 'Open in workspace'}</span>
+        </button>
+        <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="rename">
+            ${iconSvg('edit')}
+            <span>Rename</span>
+            <kbd class="ag-kbd ag-push-end">R</kbd>
+        </button>
+        <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="pin">
+            ${pinSvg()}
+            <span>${session.pinned ? 'Unpin' : 'Pin to top'}</span>
+            <kbd class="ag-kbd ag-push-end">P</kbd>
+        </button>
+        <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="unread">
+            ${iconSvg('messages')}
+            <span>${session.unread ? 'Mark as read' : 'Mark as unread'}</span>
+            <kbd class="ag-kbd ag-push-end">U</kbd>
+        </button>
+
+        <hr class="ag-pop-sep">
+
+        <div class="ag-ctx-menu-section">
+            <div class="ag-pop-label">Move to section</div>
+            <div class="ag-section-chips">
+                <button type="button" class="ag-section-chip ${!session.sectionId ? 'is-active' : ''}" data-ctx-section="">None</button>
+                ${sections.map(sec => `
+                    <button type="button" class="ag-section-chip ${session.sectionId === sec.id ? 'is-active' : ''}" data-ctx-section="${esc(sec.id)}">${esc(sec.name)}</button>
+                `).join('')}
+                <button type="button" class="ag-section-chip ag-section-new" data-ctx="new-section">+ New…</button>
+            </div>
+        </div>
+
+        <hr class="ag-pop-sep">
+
+        <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="popout">
+            ${iconSvg(isPopped ? 'back' : 'leaves-app')}
+            <span>${isPopped ? 'Dock back into workspace' : 'Pop out into own window'}</span>
+        </button>
+        ${cli?.supportsFork ? `
+            <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="fork">
+                ${branchSvg()}
+                <span>Fork as copy</span>
+            </button>
+        ` : ''}
+
+        <hr class="ag-pop-sep">
+
+        <button type="button" class="ag-pop-menu-item danger" role="menuitem" data-ctx="end">
+            ${iconSvg('close')}
+            <span>End session</span>
+        </button>
+    `;
+
+    document.body.append(menu);
+    openContextMenuEl = menu;
+
+    // Position and clamp inside viewport
+    const mw = menu.offsetWidth;
+    const mh = menu.offsetHeight;
+    const left = Math.max(8, Math.min(clientX, window.innerWidth - mw - 8));
+    const top = Math.max(8, Math.min(clientY, window.innerHeight - mh - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+
+    menu.addEventListener('click', e => {
+        const secChip = e.target.closest('[data-ctx-section]');
+        if (secChip) {
+            closeRowContextMenu();
+            actions.moveSessionToSection(sessionId, secChip.dataset.ctxSection || null);
+            return;
+        }
+        const item = e.target.closest('[data-ctx]');
+        if (!item) return;
+        const act = item.dataset.ctx;
+        closeRowContextMenu();
+        if (act === 'toggle-open') actions.clickSession(sessionId);
+        else if (act === 'rename') startDrawerInlineRename(container, sessionId, store, actions);
+        else if (act === 'pin') actions.togglePinSession(sessionId);
+        else if (act === 'unread') actions.toggleUnreadSession(sessionId);
+        else if (act === 'new-section') actions.promptNewSection(sessionId);
+        else if (act === 'popout') {
+            if (isPopped) actions.dockBackSession(sessionId);
+            else actions.popOutSession(sessionId);
+        } else if (act === 'fork') actions.forkSession(sessionId);
+        else if (act === 'end') actions.endSession(sessionId);
+    });
+
+    const onDown = e => {
+        if (!menu.contains(e.target)) closeRowContextMenu();
+    };
+    const onKey = e => {
+        if (e.key === 'Escape') { e.preventDefault(); closeRowContextMenu(); }
+    };
+    const onResizeOrScroll = () => closeRowContextMenu();
+
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', onResizeOrScroll);
+    cleanupContextMenuListeners = () => {
+        window.removeEventListener('pointerdown', onDown, true);
+        window.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('resize', onResizeOrScroll);
+    };
+}
+
+function wireDrawerResizer(container, store) {
+    const ws = container.querySelector('.ag-sessions-workspace');
+    const handle = container.querySelector('#ag-drawer-resizer');
+    if (!ws || !handle) return;
+
+    handle.addEventListener('dblclick', () => {
+        ws.style.setProperty('--ag-drawer-w', `${DRAWER_DEFAULT_W}px`);
+        store.update(s => { s.ui.drawerWidth = DRAWER_DEFAULT_W; });
+    });
+
+    handle.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        handle.classList.add('is-dragging');
+        ws.classList.add('is-resizing-drawer');
+        const wsLeft = ws.getBoundingClientRect().left;
+        let latest = clampDrawerWidth(store.get().ui.drawerWidth);
+
+        const onMove = ev => {
+            latest = clampDrawerWidth(ev.clientX - wsLeft);
+            ws.style.setProperty('--ag-drawer-w', `${latest}px`);
+        };
+        const onUp = () => {
+            handle.classList.remove('is-dragging');
+            ws.classList.remove('is-resizing-drawer');
+            handle.removeEventListener('pointermove', onMove);
+            handle.removeEventListener('pointerup', onUp);
+            handle.removeEventListener('pointercancel', onUp);
+            store.update(s => { s.ui.drawerWidth = latest; });
+        };
+
+        handle.addEventListener('pointermove', onMove);
+        handle.addEventListener('pointerup', onUp);
+        handle.addEventListener('pointercancel', onUp);
+    });
 }
 
 // --- Whole-canvas drop layer (clean 2x2 hairline blueprint) ------------------------------------
@@ -294,7 +1062,7 @@ function wireCanvasDropLayer(container, store, actions) {
     };
 
     layer.addEventListener('dragover', e => {
-        if (!activeDrag?.canvasMode) return;
+        if (activeDrag?.kind !== 'session' || !activeDrag.canvasMode) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
         const zone = canvasZoneForPoint(layer.getBoundingClientRect(), e.clientX, e.clientY);
@@ -307,11 +1075,11 @@ function wireCanvasDropLayer(container, store, actions) {
     });
 
     layer.addEventListener('drop', e => {
-        if (!activeDrag?.canvasMode) return;
+        if (activeDrag?.kind !== 'session' || !activeDrag.canvasMode) return;
         e.preventDefault();
         const zone = footprint.dataset.zone || canvasZoneForPoint(layer.getBoundingClientRect(), e.clientX, e.clientY);
         const sid = activeDrag.sessionId || e.dataTransfer.getData('text/plain');
-        endSessionDrag(container);
+        endDrag(container);
         if (!sid) return;
 
         if (store.get().ui.poppedOutIds.includes(sid)) {
@@ -321,6 +1089,8 @@ function wireCanvasDropLayer(container, store, actions) {
             s.ui.maximizedPaneId = null;
             const res = placeSessionInCanvasZone(sid, zone);
             s.ui.layout = res.layout;
+            const sess = s.sessions.find(x => x.id === sid);
+            if (sess) sess.unread = false;
             actions.notePaneInteraction(res.paneId);
         });
     });
@@ -509,7 +1279,7 @@ function buildPaneElement(pane, store, actions, ctx) {
     });
     dragZone?.addEventListener('dragend', () => {
         wrap.classList.remove('is-dragging');
-        endSessionDrag(document);
+        endDrag(document);
     });
 
     wirePaneDropTarget(wrap, pane, store, actions, ctx, false);
@@ -527,6 +1297,7 @@ function wirePaneDropTarget(wrap, pane, store, actions, ctx, isEmptySlot) {
     };
 
     wrap.addEventListener('dragover', e => {
+        if (activeDrag && activeDrag.kind !== 'session') return;
         if (activeDrag?.canvasMode) return;
         if (!activeDrag && !e.dataTransfer.types.includes('text/plain')) return;
         e.preventDefault();
@@ -558,12 +1329,13 @@ function wirePaneDropTarget(wrap, pane, store, actions, ctx, isEmptySlot) {
     });
 
     wrap.addEventListener('drop', e => {
+        if (activeDrag && activeDrag.kind !== 'session') return;
         if (activeDrag?.canvasMode) return;
         e.preventDefault();
         const zone = overlay.dataset.zone || 'center';
         const sid = activeDrag?.sessionId || e.dataTransfer.getData('text/plain');
         const wasSelfCenter = activeDrag?.fromPaneId === pane.id && zone === 'center';
-        endSessionDrag(document);
+        endDrag(document);
         if (!sid || wasSelfCenter) return;
 
         if (store.get().ui.poppedOutIds.includes(sid)) {
@@ -575,6 +1347,8 @@ function wirePaneDropTarget(wrap, pane, store, actions, ctx, isEmptySlot) {
             s.ui.maximizedPaneId = null;
             const res = dropSessionOnPane(s.ui.layout, pane.id, sid, zone);
             s.ui.layout = res.layout;
+            const sess = s.sessions.find(x => x.id === sid);
+            if (sess) sess.unread = false;
             actions.notePaneInteraction(res.paneId);
             capped = res.capped;
         });
@@ -584,7 +1358,14 @@ function wirePaneDropTarget(wrap, pane, store, actions, ctx, isEmptySlot) {
     });
 }
 
+function clearDrawerDropMarks(root) {
+    for (const el of root.querySelectorAll('.drop-before, .drop-after, .is-drop-into')) {
+        el.classList.remove('drop-before', 'drop-after', 'is-drop-into');
+    }
+}
+
 function clearDropHighlights(root) {
+    clearDrawerDropMarks(root);
     for (const ov of root.querySelectorAll('.ag-snap-overlay[data-zone], .ag-canvas-footprint[data-zone]')) {
         delete ov.dataset.zone;
     }

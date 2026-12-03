@@ -20,6 +20,159 @@ export function fmtPercent(fraction) {
     return `${Math.round(fraction * 100)}%`;
 }
 
+export function fmtCurrency(usd) {
+    if (!Number.isFinite(usd) || usd <= 0) return '$0.00';
+    if (usd < 0.01) return '<$0.01';
+    return `$${usd.toFixed(2)}`;
+}
+
+export function fmtElapsed(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    if (sec < 60) return `${sec} s`;
+    const min = Math.floor(sec / 60);
+    const remSec = sec % 60;
+    if (min < 60) return remSec ? `${min} m ${remSec} s` : `${min} m`;
+    const hr = Math.floor(min / 60);
+    const remMin = min % 60;
+    return remMin ? `${hr} h ${remMin} m` : `${hr} h`;
+}
+
+/** Human-friendly label for CLI-reported permission modes (keeps raw fallback for unknown modes). */
+export function permissionModeLabel(mode) {
+    switch (mode) {
+        case 'default': return 'Ask before edits';
+        case 'acceptEdits':
+        case 'autoEdit': return 'Auto-edit';
+        case 'plan': return 'Plan mode';
+        case 'bypassPermissions': return 'Full auto';
+        default: return mode || 'Ask before edits';
+    }
+}
+
+export function effortLabel(effort) {
+    if (!effort) return 'Medium';
+    return effort.charAt(0).toUpperCase() + effort.slice(1);
+}
+
+/** Four transcript presets + independent toggle overrides for the session conversation stream. */
+export const TRANSCRIPT_PRESETS = {
+    clean: {
+        label: 'Clean',
+        desc: 'Answers, plans, and a single folded summary of work',
+        showThinking: false,
+        groupTools: true,
+        expandDiffs: false,
+        showTurnStats: false,
+    },
+    balanced: {
+        label: 'Balanced',
+        desc: 'Grouped read/search steps, folded thinking, compact diffs',
+        showThinking: false,
+        groupTools: true,
+        expandDiffs: false,
+        showTurnStats: false,
+    },
+    detailed: {
+        label: 'Detailed',
+        desc: 'Thinking visible, individual tool steps, full diffs open',
+        showThinking: true,
+        groupTools: false,
+        expandDiffs: true,
+        showTurnStats: false,
+    },
+    raw: {
+        label: 'Raw trace',
+        desc: 'All tool inputs/outputs, subagents, turn stats, and unknown events',
+        showThinking: true,
+        groupTools: false,
+        expandDiffs: true,
+        showTurnStats: true,
+    },
+};
+
+export function normalizeTranscript(session) {
+    if (session.transcript && typeof session.transcript === 'object') {
+        const preset = TRANSCRIPT_PRESETS[session.transcript.preset] ? session.transcript.preset : 'balanced';
+        const base = TRANSCRIPT_PRESETS[preset];
+        return {
+            preset,
+            showThinking: session.transcript.showThinking ?? base.showThinking,
+            groupTools: session.transcript.groupTools ?? base.groupTools,
+            expandDiffs: session.transcript.expandDiffs ?? base.expandDiffs,
+            showTurnStats: session.transcript.showTurnStats ?? base.showTurnStats,
+        };
+    }
+    // Map legacy verbosity field cleanly if present.
+    const legacy = session.verbosity === 'quiet' ? 'clean' : session.verbosity === 'full' ? 'raw' : 'balanced';
+    return { preset: legacy, ...TRANSCRIPT_PRESETS[legacy] };
+}
+
+/** Computes live session figures, changed files, and context window breakdown from session data. */
+export function computeSessionStats(session) {
+    let turns = 0;
+    let totalInput = 0;
+    let totalOutput = 0;
+    let totalCacheRead = 0;
+    const filesMap = new Map();
+    let latestPlan = null;
+
+    for (const item of session.items ?? []) {
+        if (item.kind === 'user') turns++;
+        if (item.kind === 'assistant' && item.turnTokens) {
+            totalInput += item.turnTokens.input || 0;
+            totalOutput += item.turnTokens.output || 0;
+            totalCacheRead += item.turnTokens.cacheRead || 0;
+        }
+        if (item.kind === 'diff') {
+            const prev = filesMap.get(item.file) ?? { file: item.file, added: 0, removed: 0, itemId: item.id };
+            prev.added += item.added || 0;
+            prev.removed += item.removed || 0;
+            prev.itemId = item.id;
+            filesMap.set(item.file, prev);
+        }
+        if (item.kind === 'plan') latestPlan = item;
+    }
+
+    const totalPromptTok = totalInput + totalCacheRead;
+    const cacheHit = totalPromptTok > 0 ? totalCacheRead / totalPromptTok : (session.cacheShare ?? 0);
+    // Rough API-equivalent estimate per model family for prototype clarity.
+    const isOpus = (session.model || '').includes('opus');
+    const isHaiku = (session.model || '').includes('haiku') || (session.model || '').includes('flash');
+    const inRate = isOpus ? 15 : isHaiku ? 0.8 : 3;
+    const outRate = isOpus ? 75 : isHaiku ? 4 : 15;
+    const cacheRate = inRate * 0.1;
+    const estCost = ((totalInput * inRate) + (totalOutput * outRate) + (totalCacheRead * cacheRate)) / 1_000_000;
+
+    const changedFiles = [...filesMap.values()];
+    const totalAdded = changedFiles.reduce((a, f) => a + f.added, 0);
+    const totalRemoved = changedFiles.reduce((a, f) => a + f.removed, 0);
+
+    // Context breakdown (uses session.contextBreakdown if provided, else derives realistic shares).
+    const used = session.contextUsed || 0;
+    const max = session.contextMax || 200_000;
+    const bd = session.contextBreakdown ?? {
+        system: Math.round(used * 0.08),
+        tools: Math.round(used * 0.14),
+        messages: Math.round(used * 0.36),
+        outputs: Math.max(0, used - Math.round(used * 0.08) - Math.round(used * 0.14) - Math.round(used * 0.36)),
+    };
+    const free = Math.max(0, max - used);
+
+    return {
+        turns,
+        totalInput,
+        totalOutput,
+        totalCacheRead,
+        cacheHit,
+        estCost,
+        changedFiles,
+        totalAdded,
+        totalRemoved,
+        latestPlan,
+        contextBreakdown: { ...bd, used, free, max },
+    };
+}
+
 export function fmtAgo(ts, now = Date.now()) {
     const diff = Math.max(0, now - ts);
     const min = Math.floor(diff / 60_000);
