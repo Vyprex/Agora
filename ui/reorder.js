@@ -1,7 +1,9 @@
 // Shared FLIP animation helper for pointer-driven reorder lists (drawer rows/groups and
 // Session Inspector cards). Respects the house reduced-motion preference automatically.
 
-function reducedMotion() {
+const cleanupTimers = new WeakMap();
+
+export function isReducedMotion() {
     if (document.documentElement.dataset.motion === 'reduced') return true;
     return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 }
@@ -24,7 +26,7 @@ export function flipAnimate(container, selector, mutateDom, { exclude = null, du
 
     mutateDom();
 
-    if (reducedMotion()) return;
+    if (isReducedMotion()) return;
 
     const moved = [];
     for (const el of items) {
@@ -41,6 +43,11 @@ export function flipAnimate(container, selector, mutateDom, { exclude = null, du
     if (!moved.length) return;
 
     for (const { el, dy } of moved) {
+        const prevTimer = cleanupTimers.get(el);
+        if (prevTimer) {
+            window.clearTimeout(prevTimer);
+            cleanupTimers.delete(el);
+        }
         el.style.transition = 'none';
         el.style.transform = `translate3d(0, ${dy.toFixed(2)}px, 0)`;
     }
@@ -51,12 +58,11 @@ export function flipAnimate(container, selector, mutateDom, { exclude = null, du
     for (const { el } of moved) {
         el.style.transition = `transform ${durationMs}ms cubic-bezier(0.2, 0.8, 0.2, 1)`;
         el.style.transform = '';
-    }
-
-    window.setTimeout(() => {
-        for (const { el } of moved) {
-            if (!el.isConnected) continue;
+        const tid = window.setTimeout(() => {
+            cleanupTimers.delete(el);
+            if (!el.isConnected) return;
             el.style.transition = '';
-        }
-    }, durationMs + 40);
+        }, durationMs + 40);
+        cleanupTimers.set(el, tid);
+    }
 }

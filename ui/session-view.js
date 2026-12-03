@@ -25,7 +25,7 @@ import {
     stateTone,
 } from './format.js';
 import { renderMarkdown } from './markdown.js';
-import { flipAnimate } from './reorder.js';
+import { flipAnimate, isReducedMotion } from './reorder.js';
 
 const expandedItems = new Set();
 const expandedDiffs = new Set();
@@ -1721,42 +1721,64 @@ function buildSuggestHtml(draft, session, cli, acc) {
 function renderModelPopover(session, offerModels, efforts, resolvedEffort) {
     return `
         ${session.modelChangedByCli && session.modelChangeNote ? `
-            <div class="ag-insp-note warn">${esc(session.modelChangeNote)}</div>
+            <div class="ag-insp-note warn ag-model-cli-note">${esc(session.modelChangeNote)}</div>
         ` : ''}
 
-        <div class="ag-pop-section">
-            <div class="ag-pop-label">Model</div>
-            ${offerModels.length ? `
-                <div class="hk-menu-list ag-model-list" role="radiogroup" aria-label="Model">
-                    ${offerModels.map(m => {
-                        const selected = m.id === session.model;
+        ${offerModels.length ? `
+            <div class="ag-model-list" role="radiogroup" aria-label="Model">
+                ${offerModels.map((m, idx) => {
+                    const selected = m.id === session.model;
+                    const shortcut = idx < 9 ? String(idx + 1) : '';
+                    return `
+                        <button
+                            type="button"
+                            class="hk-menu-item ag-model-option ${selected ? 'is-selected' : ''}"
+                            role="radio"
+                            aria-checked="${selected}"
+                            data-pick-model="${esc(m.id)}"
+                            ${shortcut ? `data-model-key="${shortcut}"` : ''}
+                        >
+                            <span class="ag-model-option-label">${esc(m.label)}</span>
+                            ${selected
+                                ? `<span class="ag-model-check" aria-hidden="true">${iconSvg('done')}</span>`
+                                : (shortcut ? `<span class="ag-model-shortcut hk-figures" aria-hidden="true">${shortcut}</span>` : '')
+                            }
+                        </button>
+                    `;
+                }).join('')}
+            </div>
+        ` : `<div class="hk-note ag-model-empty">No models reported by this account.</div>`}
+
+        ${efforts.length ? `
+            <hr class="ag-model-sep-line">
+            <div class="ag-effort-row-wrap" data-effort-submenu-wrap>
+                <button
+                    type="button"
+                    class="hk-menu-item ag-effort-trigger"
+                    data-effort-trigger
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                >
+                    <span class="ag-effort-trigger-label">Effort</span>
+                    <span class="ag-effort-trigger-val">${esc(effortLabel(resolvedEffort))}</span>
+                    <span class="ag-effort-trigger-chev" aria-hidden="true">${iconSvg('opens-screen')}</span>
+                </button>
+                <div class="ag-effort-flyout" data-effort-flyout role="menu" aria-label="Reasoning effort">
+                    ${efforts.map(ef => {
+                        const isCur = resolvedEffort === ef;
                         return `
                             <button
                                 type="button"
-                                class="hk-menu-item ag-model-option"
-                                role="radio"
-                                aria-checked="${selected}"
-                                data-pick-model="${esc(m.id)}"
-                            >${esc(m.label)}</button>
+                                class="hk-menu-item ag-effort-option ${isCur ? 'is-selected' : ''}"
+                                role="menuitemradio"
+                                aria-checked="${isCur}"
+                                data-pick-effort="${esc(ef)}"
+                            >
+                                <span class="ag-model-option-label">${esc(effortLabel(ef))}</span>
+                                ${isCur ? `<span class="ag-model-check" aria-hidden="true">${iconSvg('done')}</span>` : ''}
+                            </button>
                         `;
                     }).join('')}
-                </div>
-            ` : `<div class="hk-note">No models reported by this account.</div>`}
-        </div>
-
-        ${efforts.length ? `
-            <hr class="ag-pop-sep">
-            <div class="ag-pop-section">
-                <div class="ag-pop-label">Effort</div>
-                <div class="hk-segmented ag-seg-full ag-model-effort-seg" role="radiogroup" aria-label="Reasoning effort">
-                    ${efforts.map(ef => `
-                        <button
-                            type="button"
-                            role="radio"
-                            aria-checked="${resolvedEffort === ef}"
-                            data-pick-effort="${esc(ef)}"
-                        >${esc(effortLabel(ef))}</button>
-                    `).join('')}
                 </div>
             </div>
         ` : ''}
@@ -1957,6 +1979,7 @@ function wireInspectorResizer(host, store) {
     if (!shell || !inspector || !handle) return;
 
     const doc = host.ownerDocument;
+    const win = doc.defaultView;
     const applyWidth = widthPx => {
         for (const el of doc.querySelectorAll('.ag-session-shell')) {
             el.style.setProperty('--ag-inspector-w', `${widthPx}px`);
@@ -1971,28 +1994,36 @@ function wireInspectorResizer(host, store) {
     handle.addEventListener('pointerdown', e => {
         if (e.button !== 0) return;
         e.preventDefault();
-        handle.setPointerCapture(e.pointerId);
-        handle.classList.add('is-dragging');
-        shell.classList.add('is-resizing-inspector');
         const bodyRight = inspector.parentElement.getBoundingClientRect().right;
-        let latest = clampInspectorWidth(store.get().ui.inspectorWidth);
+        const startX = e.clientX;
+        const initial = clampInspectorWidth(store.get().ui.inspectorWidth);
+        let latest = initial;
+        let moved = false;
 
         const onMove = ev => {
+            if (!moved) {
+                if (Math.abs(ev.clientX - startX) < 2) return;
+                moved = true;
+                handle.classList.add('is-dragging');
+                shell.classList.add('is-resizing-inspector');
+            }
             latest = clampInspectorWidth(bodyRight - ev.clientX);
             applyWidth(latest);
         };
         const onUp = () => {
             handle.classList.remove('is-dragging');
             shell.classList.remove('is-resizing-inspector');
-            handle.removeEventListener('pointermove', onMove);
-            handle.removeEventListener('pointerup', onUp);
-            handle.removeEventListener('pointercancel', onUp);
-            store.update(s => { s.ui.inspectorWidth = latest; });
+            win.removeEventListener('pointermove', onMove);
+            win.removeEventListener('pointerup', onUp);
+            win.removeEventListener('pointercancel', onUp);
+            if (moved && latest !== initial) {
+                store.update(s => { s.ui.inspectorWidth = latest; });
+            }
         };
 
-        handle.addEventListener('pointermove', onMove);
-        handle.addEventListener('pointerup', onUp);
-        handle.addEventListener('pointercancel', onUp);
+        win.addEventListener('pointermove', onMove);
+        win.addEventListener('pointerup', onUp);
+        win.addEventListener('pointercancel', onUp);
     });
 }
 
@@ -2060,8 +2091,10 @@ function wireInspectorCardReorder(host, paneId, store) {
                     beginDrag();
                 }
                 ev.preventDefault();
+                const dx = ev.clientX - startX;
                 const dy = ev.clientY - startY;
-                clone.style.transform = `translate3d(0, ${dy}px, 0)`;
+                const lift = isReducedMotion() ? '' : ' scale(1.015)';
+                clone.style.transform = `translate3d(${dx}px, ${dy}px, 0)${lift}`;
 
                 // Gentle auto-scroll near list edges.
                 const listRect = listEl.getBoundingClientRect();
@@ -2167,13 +2200,15 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     wireInspectorResizer(host, store);
     wireInspectorCardReorder(host, paneId, store);
 
-    // Inline click-to-rename on session title (expands to full available width, keeps start visible).
+    // Inline click-to-rename on session title (temporarily hides right-side controls so input spans full header).
     const beginInlineRename = () => {
         const wrap = host.querySelector(`[data-title-wrap="${CSS.escape(paneId)}"]`);
         if (!wrap || wrap.querySelector('.ag-pane-title-input')) return;
+        const paneBar = wrap.closest('.ag-pane-bar');
         const paneStart = wrap.closest('.ag-pane-start');
         wrap.classList.add('is-renaming');
         paneStart?.classList.add('is-renaming');
+        paneBar?.classList.add('is-renaming');
 
         const input = host.ownerDocument.createElement('input');
         input.type = 'text';
@@ -2195,6 +2230,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             finished = true;
             wrap.classList.remove('is-renaming');
             paneStart?.classList.remove('is-renaming');
+            paneBar?.classList.remove('is-renaming');
             const next = input.value.trim();
             if (save && next && next !== session.title) {
                 actions.renameSession(session.id, next);
@@ -2790,6 +2826,122 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 target.effort = nextEffort;
             });
             if (didChange) say(`Effort set to ${effortLabel(nextEffort)}`);
+        });
+    }
+
+    if (modelPop) {
+        const doc = host.ownerDocument;
+        const win = doc.defaultView;
+        const effortWrap = modelPop.querySelector('[data-effort-submenu-wrap]');
+        const effortTrigger = modelPop.querySelector('[data-effort-trigger]');
+        const effortFlyout = modelPop.querySelector('[data-effort-flyout]');
+        let flyoutCloseTimer = 0;
+
+        const clearFlyoutTimer = () => {
+            if (flyoutCloseTimer) {
+                win.clearTimeout(flyoutCloseTimer);
+                flyoutCloseTimer = 0;
+            }
+        };
+
+        const closeFlyout = () => {
+            clearFlyoutTimer();
+            if (!effortWrap || !effortTrigger) return;
+            effortWrap.classList.remove('is-open');
+            effortTrigger.setAttribute('aria-expanded', 'false');
+        };
+
+        const openFlyout = () => {
+            clearFlyoutTimer();
+            if (!effortWrap || !effortTrigger || !effortFlyout) return;
+            effortWrap.classList.add('is-open');
+            effortTrigger.setAttribute('aria-expanded', 'true');
+            effortFlyout.dataset.side = 'right';
+            effortFlyout.style.top = '';
+
+            const popRect = modelPop.getBoundingClientRect();
+            const flyRect = effortFlyout.getBoundingClientRect();
+            const vw = doc.documentElement.clientWidth;
+            const vh = win.innerHeight;
+            if (popRect.right + 10 + flyRect.width > vw - 8 && popRect.left - 10 - flyRect.width >= 8) {
+                effortFlyout.dataset.side = 'left';
+            }
+            const nextRect = effortFlyout.getBoundingClientRect();
+            if (nextRect.bottom > vh - 8) {
+                const shift = Math.ceil(nextRect.bottom - (vh - 8));
+                effortFlyout.style.top = `${-6 - shift}px`;
+            }
+        };
+
+        const scheduleCloseFlyout = () => {
+            clearFlyoutTimer();
+            flyoutCloseTimer = win.setTimeout(closeFlyout, 160);
+        };
+
+        if (effortWrap && effortTrigger && effortFlyout) {
+            effortWrap.addEventListener('pointerenter', openFlyout);
+            effortWrap.addEventListener('pointerleave', scheduleCloseFlyout);
+            effortTrigger.addEventListener('click', e => {
+                e.stopPropagation();
+                if (effortWrap.classList.contains('is-open')) closeFlyout();
+                else openFlyout();
+            });
+            for (const mBtn of modelPop.querySelectorAll('[data-pick-model]')) {
+                mBtn.addEventListener('pointerenter', closeFlyout);
+            }
+        }
+
+        modelPop.addEventListener('toggle', e => {
+            if (e.newState !== 'open') closeFlyout();
+        });
+        modelPop.addEventListener('leave', closeFlyout);
+
+        modelPop.addEventListener('keydown', e => {
+            if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+                const targetBtn = modelPop.querySelector(`[data-model-key="${e.key}"]`);
+                if (targetBtn) {
+                    e.preventDefault();
+                    targetBtn.click();
+                    return;
+                }
+            }
+
+            const flyoutOpen = Boolean(effortWrap?.classList.contains('is-open'));
+            const inFlyout = Boolean(effortFlyout && effortFlyout.contains(doc.activeElement));
+
+            if (e.key === 'Escape' && flyoutOpen) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeFlyout();
+                effortTrigger?.focus({ preventScroll: true });
+                return;
+            }
+            if (e.key === 'ArrowRight' && effortTrigger && (doc.activeElement === effortTrigger || effortWrap?.contains(doc.activeElement))) {
+                e.preventDefault();
+                openFlyout();
+                const focusTarget = effortFlyout?.querySelector('[aria-checked="true"]') ?? effortFlyout?.querySelector('[data-pick-effort]');
+                focusTarget?.focus({ preventScroll: true });
+                return;
+            }
+            if (e.key === 'ArrowLeft' && flyoutOpen) {
+                e.preventDefault();
+                closeFlyout();
+                effortTrigger?.focus({ preventScroll: true });
+                return;
+            }
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                const items = inFlyout
+                    ? [...effortFlyout.querySelectorAll('[data-pick-effort]')]
+                    : [...modelPop.querySelectorAll('[data-pick-model], [data-effort-trigger]')];
+                if (!items.length) return;
+                e.preventDefault();
+                const cur = items.indexOf(doc.activeElement);
+                const dir = e.key === 'ArrowDown' ? 1 : -1;
+                const next = cur < 0
+                    ? (dir > 0 ? 0 : items.length - 1)
+                    : (cur + dir + items.length) % items.length;
+                items[next]?.focus({ preventScroll: true });
+            }
         });
     }
 

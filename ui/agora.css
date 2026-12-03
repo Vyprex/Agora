@@ -673,45 +673,6 @@ body:has(.ag-proto-bar) {
     color: var(--text);
 }
 
-/* Shared pointer-driven FLIP reorder states (drawer rows/groups & inspector cards) */
-body.ag-flip-reordering {
-    cursor: grabbing;
-    user-select: none;
-}
-
-.ag-flip-placeholder {
-    opacity: 0.24;
-}
-
-.ag-flip-floating {
-    position: fixed;
-    z-index: 140;
-    pointer-events: none;
-    margin: 0;
-    box-sizing: border-box;
-    box-shadow: var(--shadow);
-    background: var(--surface-high);
-    border: 1px solid var(--hairline-strong);
-    border-radius: var(--radius);
-    will-change: transform;
-}
-
-.ag-flip-floating-row {
-    border-radius: var(--radius-small);
-}
-
-.ag-flip-floating-bar {
-    border-radius: var(--radius-small);
-    padding-right: 6px;
-}
-
-.ag-flip-floating-chip {
-    width: 220px !important;
-    height: auto !important;
-    opacity: 0.94;
-    border-color: var(--accent-ring);
-}
-
 .ag-drawer-title-pair {
     display: inline-flex;
     align-items: baseline;
@@ -766,6 +727,7 @@ body.ag-flip-reordering {
     align-items: center;
     gap: 2px;
     border-radius: var(--radius-small);
+    user-select: none;
     transition: background var(--motion-quick), box-shadow var(--motion-quick);
 }
 
@@ -904,6 +866,7 @@ body.ag-flip-reordering {
     padding: 7px 9px 7px 10px;
     border-radius: var(--radius-small);
     cursor: pointer;
+    user-select: none;
     transition: background var(--motion-quick);
 }
 
@@ -1594,7 +1557,10 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
     width: 100%;
 }
 
-.ag-pane-start.is-renaming .ag-pane-repo {
+.ag-pane-start.is-renaming .ag-pane-repo,
+.ag-pane-bar.is-renaming .ag-pane-actions,
+.ag-pane-bar.is-renaming .ag-title-menu-btn,
+.ag-pane-bar.is-renaming .ag-pane-pin-mark {
     display: none;
 }
 
@@ -1796,32 +1762,161 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
     gap: 10px;
 }
 
-.ag-model-popover {
-    width: 280px;
-    display: flex;
+.ag-model-popover[popover] {
+    width: 236px;
+    padding: 6px;
+    overflow: visible;
     flex-direction: column;
-    gap: 10px;
-}
-
-.ag-model-list {
     gap: 2px;
 }
 
-.ag-model-option {
-    height: 32px;
-    font-size: var(--type-secondary);
+.ag-model-popover:popover-open {
+    display: flex;
 }
 
-.ag-model-effort-seg {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: 1fr;
+.ag-model-cli-note {
+    margin: 2px 4px 6px;
+}
+
+.ag-model-empty {
+    padding: 6px 10px;
+}
+
+.ag-model-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.ag-model-option,
+.ag-effort-trigger,
+.ag-effort-option {
     width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    gap: 8px;
+    font-size: var(--type-secondary);
+    cursor: pointer;
+}
+
+.ag-model-option[aria-checked="true"],
+.ag-effort-option[aria-checked="true"] {
+    background: transparent;
+    text-shadow: none;
+    font-weight: var(--weight-strong);
+}
+
+.ag-model-option[aria-checked="true"]:is(:hover, :focus-visible),
+.ag-effort-option[aria-checked="true"]:is(:hover, :focus-visible) {
+    background: var(--hover);
+    color: var(--text);
+}
+
+.ag-model-option-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ag-model-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    color: var(--accent);
+}
+
+.ag-model-check .hk-icon {
+    width: 15px;
+    height: 15px;
+}
+
+.ag-model-shortcut {
+    flex: none;
+    min-width: 15px;
+    text-align: center;
+    font-size: var(--type-small);
+    color: var(--text-faint);
+}
+
+.ag-model-sep-line {
+    height: 1px;
+    margin: 4px 6px;
+    border: 0;
+    background: var(--hairline);
+}
+
+.ag-effort-row-wrap {
+    position: relative;
+}
+
+.ag-effort-trigger[aria-expanded="true"] {
+    background: var(--hover);
+}
+
+.ag-effort-trigger-label {
+    flex: 1;
     min-width: 0;
 }
 
-.ag-model-effort-seg > button {
-    padding: 0 var(--space-2);
+.ag-effort-trigger-val {
+    flex: none;
+    font-size: var(--type-secondary);
+    color: var(--text-muted);
+}
+
+.ag-effort-trigger-chev {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    color: var(--text-faint);
+}
+
+.ag-effort-trigger-chev .hk-icon {
+    width: 14px;
+    height: 14px;
+}
+
+.ag-effort-flyout {
+    display: none;
+    position: absolute;
+    top: -6px;
+    left: calc(100% + 10px);
+    min-width: 148px;
+    padding: 6px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius);
+    background: var(--surface-high);
+    color: var(--text);
+    box-shadow: var(--shadow);
+    flex-direction: column;
+    gap: 2px;
+    z-index: 2;
+}
+
+.ag-effort-flyout::before {
+    content: '';
+    position: absolute;
+    top: -8px;
+    bottom: -8px;
+    left: -14px;
+    width: 14px;
+}
+
+.ag-effort-flyout[data-side="left"] {
+    left: auto;
+    right: calc(100% + 10px);
+}
+
+.ag-effort-flyout[data-side="left"]::before {
+    left: auto;
+    right: -14px;
+}
+
+.ag-effort-row-wrap.is-open > .ag-effort-flyout {
+    display: flex;
 }
 
 .ag-preset-grid {
@@ -2202,6 +2297,7 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
     gap: 4px;
     padding: 6px 6px 6px 8px;
     min-width: 0;
+    user-select: none;
 }
 
 .ag-insp-drag {
@@ -3962,4 +4058,84 @@ h4.ag-md-h { font-size: var(--type-body); color: var(--text-muted); }
 
 .ag-popout-disconnected {
     margin: auto;
+}
+
+/* --- Pointer-driven lifted drag cards & clean FLIP placeholders ------------------------------
+   Placed last so fixed positioning, elevated surface, and placeholder overrides take precedence
+   over the base component rules for drawer rows, drawer group headers, and Inspector cards. */
+
+body.ag-flip-reordering,
+body.ag-flip-reordering * {
+    cursor: grabbing !important;
+    user-select: none !important;
+}
+
+.ag-drawer-row.ag-flip-placeholder,
+.ag-insp-card.ag-flip-placeholder {
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface-low));
+    border: 1px dashed var(--hairline-strong);
+    box-shadow: none;
+    opacity: 1;
+}
+
+.ag-drawer-row.ag-flip-placeholder::before,
+.ag-drawer-row.ag-flip-placeholder > *,
+.ag-insp-card.ag-flip-placeholder > * {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.ag-drawer-group.ag-flip-placeholder {
+    background: color-mix(in srgb, var(--accent) 4%, transparent);
+    outline: 1px dashed var(--hairline-strong);
+    border-radius: var(--radius-small);
+    opacity: 0.34;
+}
+
+.ag-flip-floating {
+    position: fixed;
+    z-index: 200;
+    pointer-events: none;
+    margin: 0;
+    box-sizing: border-box;
+    background: var(--surface-high);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow), 0 10px 28px rgb(0 0 0 / 0.18);
+    will-change: transform;
+    transition: border-color var(--motion-quick);
+}
+
+.ag-drawer-row.ag-flip-floating {
+    background: var(--surface-high);
+    border-radius: var(--radius-small);
+}
+
+.ag-drawer-row.ag-flip-floating-compact {
+    padding: 4px 8px 4px 9px;
+    gap: 1px;
+}
+
+.ag-drawer-row.ag-flip-floating-compact::before {
+    top: 5px;
+    bottom: 5px;
+}
+
+.ag-flip-floating-row .ag-row-hover-acts {
+    display: none;
+}
+
+.ag-drawer-group-bar.ag-flip-floating {
+    background: var(--surface-high);
+    border-radius: var(--radius-small);
+    padding-right: 6px;
+}
+
+.ag-insp-card.ag-flip-floating {
+    background: var(--surface-high);
+}
+
+.ag-flip-floating.ag-flip-floating-chip {
+    opacity: 0.96;
+    border-color: var(--accent-ring);
 }

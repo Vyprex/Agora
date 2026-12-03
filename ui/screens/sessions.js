@@ -5,7 +5,7 @@
 import { iconSvg } from '../house-kit/icons.js';
 import { close, say } from '../house-kit/layers.js';
 import { collectNeedsAttention, esc, fmtRemaining, stateTone } from '../format.js';
-import { flipAnimate } from '../reorder.js';
+import { flipAnimate, isReducedMotion } from '../reorder.js';
 import { renderSessionView } from '../session-view.js';
 import {
     allowedSplitZones,
@@ -779,8 +779,10 @@ function wireDrawerGroupReorder(container, store) {
                     beginDrag();
                 }
                 ev.preventDefault();
+                const dx = ev.clientX - startX;
                 const dy = ev.clientY - startY;
-                clone.style.transform = `translate3d(0, ${dy}px, 0)`;
+                const lift = isReducedMotion() ? '' : ' scale(1.015)';
+                clone.style.transform = `translate3d(${dx}px, ${dy}px, 0)${lift}`;
 
                 const listRect = listEl.getBoundingClientRect();
                 if (ev.clientY < listRect.top + 28) listEl.scrollTop -= 8;
@@ -924,6 +926,9 @@ function wireDrawerRowPointerDrag(container, store, actions, groups) {
                 startRect = row.getBoundingClientRect();
                 clone = row.cloneNode(true);
                 clone.classList.add('ag-flip-floating', 'ag-flip-floating-row');
+                if (drawerEl.classList.contains('density-compact')) {
+                    clone.classList.add('ag-flip-floating-compact');
+                }
                 clone.style.left = `${startRect.left}px`;
                 clone.style.top = `${startRect.top}px`;
                 clone.style.width = `${startRect.width}px`;
@@ -1102,16 +1107,17 @@ function wireDrawerRowPointerDrag(container, store, actions, groups) {
                 ev.preventDefault();
                 const dx = ev.clientX - startX;
                 const dy = ev.clientY - startY;
+                const lift = isReducedMotion() ? '' : ' scale(1.015)';
                 const drawerRect = drawerEl.getBoundingClientRect();
                 const isOverCanvas = ev.clientX > drawerRect.right + 12;
 
+                clone.style.transform = `translate3d(${dx}px, ${dy}px, 0)${lift}`;
+
                 if (isOverCanvas) {
                     enterCanvasMode();
-                    clone.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
                     updateCanvasHit(ev);
                 } else {
                     leaveCanvasMode();
-                    clone.style.transform = `translate3d(${Math.max(-10, Math.min(18, dx))}px, ${dy}px, 0)`;
                     updateDrawerFlip(ev);
                 }
             };
@@ -1464,29 +1470,38 @@ function wireDrawerResizer(container, store) {
     });
 
     handle.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
         e.preventDefault();
-        handle.setPointerCapture(e.pointerId);
-        handle.classList.add('is-dragging');
-        ws.classList.add('is-resizing-drawer');
         const wsLeft = ws.getBoundingClientRect().left;
-        let latest = clampDrawerWidth(store.get().ui.drawerWidth);
+        const startX = e.clientX;
+        const initial = clampDrawerWidth(store.get().ui.drawerWidth);
+        let latest = initial;
+        let moved = false;
 
         const onMove = ev => {
+            if (!moved) {
+                if (Math.abs(ev.clientX - startX) < 2) return;
+                moved = true;
+                handle.classList.add('is-dragging');
+                ws.classList.add('is-resizing-drawer');
+            }
             latest = clampDrawerWidth(ev.clientX - wsLeft);
             ws.style.setProperty('--ag-drawer-w', `${latest}px`);
         };
         const onUp = () => {
             handle.classList.remove('is-dragging');
             ws.classList.remove('is-resizing-drawer');
-            handle.removeEventListener('pointermove', onMove);
-            handle.removeEventListener('pointerup', onUp);
-            handle.removeEventListener('pointercancel', onUp);
-            store.update(s => { s.ui.drawerWidth = latest; });
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+            if (moved && latest !== initial) {
+                store.update(s => { s.ui.drawerWidth = latest; });
+            }
         };
 
-        handle.addEventListener('pointermove', onMove);
-        handle.addEventListener('pointerup', onUp);
-        handle.addEventListener('pointercancel', onUp);
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
     });
 }
 
@@ -1625,13 +1640,21 @@ function wireSplitter(divider, splitEl, node, store, actions) {
     });
 
     divider.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
         e.preventDefault();
-        divider.setPointerCapture(e.pointerId);
-        divider.classList.add('is-dragging');
         const rect = splitEl.getBoundingClientRect();
-        let latestRatio = node.ratio;
+        const startPos = node.dir === 'row' ? e.clientX : e.clientY;
+        const initialRatio = node.ratio;
+        let latestRatio = initialRatio;
+        let moved = false;
 
         const onMove = ev => {
+            const curPos = node.dir === 'row' ? ev.clientX : ev.clientY;
+            if (!moved) {
+                if (Math.abs(curPos - startPos) < 2) return;
+                moved = true;
+                divider.classList.add('is-dragging');
+            }
             const raw = node.dir === 'row'
                 ? (ev.clientX - rect.left) / Math.max(1, rect.width)
                 : (ev.clientY - rect.top) / Math.max(1, rect.height);
@@ -1640,15 +1663,17 @@ function wireSplitter(divider, splitEl, node, store, actions) {
         };
         const onUp = () => {
             divider.classList.remove('is-dragging');
-            divider.removeEventListener('pointermove', onMove);
-            divider.removeEventListener('pointerup', onUp);
-            divider.removeEventListener('pointercancel', onUp);
-            store.update(s => { s.ui.layout = setSplitRatio(s.ui.layout, node.id, latestRatio); });
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+            if (moved && latestRatio !== initialRatio) {
+                store.update(s => { s.ui.layout = setSplitRatio(s.ui.layout, node.id, latestRatio); });
+            }
         };
 
-        divider.addEventListener('pointermove', onMove);
-        divider.addEventListener('pointerup', onUp);
-        divider.addEventListener('pointercancel', onUp);
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
     });
 }
 
