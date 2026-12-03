@@ -248,7 +248,9 @@ app alone leaves the prototype behind for good.
   auto-scroll with Jump-to-latest, zero-DOM-mutation Find via CSS Custom Highlights
   (`CSS.highlights` + `::highlight(...)`), right-edge user-message jump rail, popover-preserving
   re-render wrapper (`withPreservedPopover`), and compact 1-row auto-growing composer (`36–160 px`)
-  with footer selectors, identical across CLIs with adapter-lacked controls omitted.
+  with a merged Model & Effort stay-open popover (account model list + live per-model segmented
+  Effort control with automatic step-down fallback and CLI fallback warning note) and permission
+  mode selector, identical across CLIs with adapter-lacked controls omitted.
 - **Prototype bar & tray menu preview** (`ui/proto/bar.js`, `ui/shell.js`, `ui/agora.css`): slim
   collapsible out-of-app bar gated by `isPrototype` for switching screen states, opening the
   accounts-only Windows tray menu preview, and resetting prototype data alongside the calm 60 px

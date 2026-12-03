@@ -1796,6 +1796,34 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
     gap: 10px;
 }
 
+.ag-model-popover {
+    width: 280px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ag-model-list {
+    gap: 2px;
+}
+
+.ag-model-option {
+    height: 32px;
+    font-size: var(--type-secondary);
+}
+
+.ag-model-effort-seg {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    width: 100%;
+    min-width: 0;
+}
+
+.ag-model-effort-seg > button {
+    padding: 0 var(--space-2);
+}
+
 .ag-preset-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3846,6 +3874,10 @@ h4.ag-md-h { font-size: var(--type-body); color: var(--text-muted); }
 .ag-quiet-select.warn { color: var(--warn); }
 .ag-quiet-select:disabled { opacity: 0.45; cursor: default; }
 .ag-quiet-select .hk-icon { width: 12px; height: 12px; opacity: 0.7; }
+
+.ag-model-sep {
+    opacity: 0.55;
+}
 
 .ag-micro-btn {
     display: inline-flex;

@@ -47,6 +47,29 @@ function clampInspectorWidth(w) {
     return Math.round(Math.max(INSPECTOR_MIN_W, Math.min(INSPECTOR_MAX_W, n)));
 }
 
+const EFFORT_RANK = ['low', 'medium', 'high', 'max'];
+
+/** Returns the nearest supported effort level for a model, preferring stepping down if unsupported. */
+function resolveEffortForModel(efforts, desired) {
+    if (!Array.isArray(efforts) || efforts.length === 0) return null;
+    if (desired && efforts.includes(desired)) return desired;
+    const wantRank = EFFORT_RANK.indexOf(desired);
+    if (wantRank >= 0) {
+        let best = efforts[0];
+        let bestDiff = Infinity;
+        for (const ef of efforts) {
+            const r = EFFORT_RANK.indexOf(ef);
+            const diff = r >= 0 ? Math.abs(r - wantRank) : Infinity;
+            if (diff < bestDiff || (diff === bestDiff && r < wantRank)) {
+                best = ef;
+                bestDiff = diff;
+            }
+        }
+        return best;
+    }
+    return efforts[efforts.length - 1];
+}
+
 const EXPLORATORY_TOOLS = new Set(['Read', 'Grep', 'Glob', 'List', 'Search', 'Find', 'LS']);
 const INSPECTOR_CARDS = {
     environment: 'Environment',
@@ -90,8 +113,9 @@ export function withPreservedPopover(container, renderFn) {
     }
     renderFn();
     if (reopenId) {
-        const nextPop = document.getElementById(reopenId);
-        const opener = document.querySelector(`[data-menu="${CSS.escape(reopenId)}"]`);
+        const doc = container?.ownerDocument ?? document;
+        const nextPop = doc.getElementById(reopenId);
+        const opener = doc.querySelector(`[data-menu="${CSS.escape(reopenId)}"]`);
         if (nextPop && opener && typeof nextPop.openAt === 'function' && opener.checkVisibility?.() !== false) {
             nextPop.openAt({ anchor: opener, align: 'start' }, opener);
         }
@@ -442,7 +466,10 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const contextWarn = contextPct >= 80;
     const offerModels = acc?.offer.models ?? [];
     const currentModelObj = offerModels.find(m => m.id === session.model) ?? offerModels[0];
-    const efforts = currentModelObj?.efforts ?? ['low', 'medium', 'high'];
+    const efforts = currentModelObj && Array.isArray(currentModelObj.efforts)
+        ? currentModelObj.efforts
+        : (currentModelObj ? ['low', 'medium', 'high'] : []);
+    const resolvedEffort = resolveEffortForModel(efforts, session.effort);
     const modes = acc?.offer.modes ?? ['default', 'plan'];
     const draft = composerDrafts.get(session.id) ?? '';
     const attached = attachmentsOf(session.id);
@@ -517,8 +544,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const idAccountPop = `${paneId}-account-pop`;
     const idTitlePop = `${paneId}-title-pop`;
     const idInspCustomize = `${paneId}-insp-cust`;
-    const idModelMenu = `${paneId}-model-menu`;
-    const idEffortMenu = `${paneId}-effort-menu`;
+    const idModelPop = `${paneId}-model-pop`;
     const idModeMenu = `${paneId}-mode-menu`;
 
     // Capture prior scroll position for the same pane + session before DOM replacement.
@@ -624,7 +650,8 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                     ${renderComposer({
                         session, cli, acc, takesCommands, draft, attached,
                         contextRatio, contextPct, contextWarn,
-                        idModelMenu, idEffortMenu, idModeMenu, state,
+                        efforts, resolvedEffort,
+                        idModelPop, idModeMenu, state,
                     })}
                 </div>
 
@@ -649,12 +676,9 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
             </hk-popover>
         ` : ''}
 
-        <hk-menu id="${esc(idModelMenu)}" class="hk-menu" label="Model" value="${esc(session.model)}">
-            ${offerModels.map(m => `<button type="button" data-value="${esc(m.id)}">${esc(m.label)}</button>`).join('')}
-        </hk-menu>
-        <hk-menu id="${esc(idEffortMenu)}" class="hk-menu" label="Effort" value="${esc(session.effort)}">
-            ${efforts.map(ef => `<button type="button" data-value="${esc(ef)}">${esc(effortLabel(ef))}</button>`).join('')}
-        </hk-menu>
+        <hk-popover id="${esc(idModelPop)}" class="hk-popover ag-model-popover" label="Model and reasoning effort">
+            ${renderModelPopover(session, offerModels, efforts, resolvedEffort)}
+        </hk-popover>
         <hk-menu id="${esc(idModeMenu)}" class="hk-menu" label="Permission mode" value="${esc(session.permissionMode)}">
             ${modes.map(md => `<button type="button" data-value="${esc(md)}">${esc(permissionModeLabel(md))}</button>`).join('')}
         </hk-menu>
@@ -678,7 +702,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     }
 
     wireSessionViewEvents(host, session, store, actions, {
-        paneId, idAccountPop, idTitlePop, idInspCustomize, idModelMenu, idEffortMenu, idModeMenu,
+        paneId, idAccountPop, idTitlePop, idInspCustomize, idModelPop, idModeMenu,
         onInteract, onClosePane, onToggleMaximize, onDockBack,
     });
 
@@ -1694,10 +1718,56 @@ function buildSuggestHtml(draft, session, cli, acc) {
     return '';
 }
 
+function renderModelPopover(session, offerModels, efforts, resolvedEffort) {
+    return `
+        ${session.modelChangedByCli && session.modelChangeNote ? `
+            <div class="ag-insp-note warn">${esc(session.modelChangeNote)}</div>
+        ` : ''}
+
+        <div class="ag-pop-section">
+            <div class="ag-pop-label">Model</div>
+            ${offerModels.length ? `
+                <div class="hk-menu-list ag-model-list" role="radiogroup" aria-label="Model">
+                    ${offerModels.map(m => {
+                        const selected = m.id === session.model;
+                        return `
+                            <button
+                                type="button"
+                                class="hk-menu-item ag-model-option"
+                                role="radio"
+                                aria-checked="${selected}"
+                                data-pick-model="${esc(m.id)}"
+                            >${esc(m.label)}</button>
+                        `;
+                    }).join('')}
+                </div>
+            ` : `<div class="hk-note">No models reported by this account.</div>`}
+        </div>
+
+        ${efforts.length ? `
+            <hr class="ag-pop-sep">
+            <div class="ag-pop-section">
+                <div class="ag-pop-label">Effort</div>
+                <div class="hk-segmented ag-seg-full ag-model-effort-seg" role="radiogroup" aria-label="Reasoning effort">
+                    ${efforts.map(ef => `
+                        <button
+                            type="button"
+                            role="radio"
+                            aria-checked="${resolvedEffort === ef}"
+                            data-pick-effort="${esc(ef)}"
+                        >${esc(effortLabel(ef))}</button>
+                    `).join('')}
+                </div>
+            </div>
+        ` : ''}
+    `;
+}
+
 function renderComposer({
     session, cli, acc, takesCommands, draft, attached,
     contextRatio, contextPct, contextWarn,
-    idModelMenu, idEffortMenu, idModeMenu, state,
+    efforts, resolvedEffort,
+    idModelPop, idModeMenu, state,
 }) {
     const queuedHtml = session.queuedMessage ? `
         <div class="ag-queued-banner">
@@ -1737,12 +1807,15 @@ function renderComposer({
                     >${esc(draft)}</textarea>
                     <div class="ag-composer-foot">
                         <div class="ag-composer-selectors">
-                            <button type="button" class="ag-quiet-select ${session.modelChangedByCli ? 'warn' : ''}" data-menu="${esc(idModelMenu)}" ${takesCommands ? '' : 'disabled'} title="${session.modelChangedByCli ? esc(session.modelChangeNote) : 'Model'}">
+                            <button
+                                type="button"
+                                class="ag-quiet-select ag-model-select ${session.modelChangedByCli ? 'warn' : ''}"
+                                data-menu="${esc(idModelPop)}"
+                                ${takesCommands ? '' : 'disabled'}
+                                title="${session.modelChangedByCli ? esc(session.modelChangeNote) : (efforts.length ? 'Model & reasoning effort' : 'Model')}"
+                            >
                                 <span>${esc(modelShortName(state, session))}</span>
-                                ${iconSvg('opens-here')}
-                            </button>
-                            <button type="button" class="ag-quiet-select" data-menu="${esc(idEffortMenu)}" ${takesCommands ? '' : 'disabled'} title="Reasoning effort">
-                                <span>${esc(effortLabel(session.effort))}</span>
+                                ${resolvedEffort ? `<span class="ag-model-sep" aria-hidden="true">·</span> <span class="ag-model-effort">${esc(effortLabel(resolvedEffort))}</span>` : ''}
                                 ${iconSvg('opens-here')}
                             </button>
                             <button type="button" class="ag-quiet-select" data-menu="${esc(idModeMenu)}" ${takesCommands ? '' : 'disabled'} title="Permission mode">
@@ -2079,13 +2152,14 @@ function wireInspectorCardReorder(host, paneId, store) {
 
 function wireSessionViewEvents(host, session, store, actions, ctx) {
     const {
-        paneId, idAccountPop, idTitlePop, idInspCustomize, idModelMenu, idEffortMenu, idModeMenu,
+        paneId, idAccountPop, idTitlePop, idInspCustomize, idModelPop, idModeMenu,
         onInteract, onClosePane, onToggleMaximize, onDockBack,
     } = ctx;
 
     const accountPop = host.querySelector(`#${CSS.escape(idAccountPop)}`);
     const titlePop = host.querySelector(`#${CSS.escape(idTitlePop)}`);
     const inspCustPop = host.querySelector(`#${CSS.escape(idInspCustomize)}`);
+    const modelPop = host.querySelector(`#${CSS.escape(idModelPop)}`);
     const findBar = host.querySelector('[data-find-bar]');
     const findInput = host.querySelector('[data-find-input]');
 
@@ -2182,6 +2256,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         if (accountPop) close(accountPop, 'pick');
         if (titlePop) close(titlePop, 'pick');
         if (inspCustPop) close(inspCustPop, 'pick');
+        if (modelPop) close(modelPop, 'pick');
     };
 
     const doInterrupt = () => {
@@ -2668,24 +2743,55 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         say(allow ? 'Automations allowed for this session' : 'Session exempted from automations');
     });
 
-    host.querySelector(`#${CSS.escape(idModelMenu)}`)?.addEventListener('change', e => {
-        store.update(s => {
-            const target = s.sessions.find(x => x.id === session.id);
-            if (!target) return;
-            target.model = e.detail.value;
-            target.requestedModel = e.detail.value;
-            target.modelChangedByCli = false;
+    for (const btn of host.querySelectorAll('[data-pick-model]')) {
+        btn.addEventListener('click', () => {
+            const nextModelId = btn.dataset.pickModel;
+            let chosenLabel = nextModelId;
+            let adjustedEffort = null;
+            let didChange = false;
+            store.update(s => {
+                const target = s.sessions.find(x => x.id === session.id);
+                if (!target) return;
+                const acc = s.accounts.find(a => a.id === target.accountId);
+                const modelObj = acc?.offer.models.find(m => m.id === nextModelId);
+                if (modelObj?.label) chosenLabel = modelObj.label;
+                if (target.model === nextModelId && !target.modelChangedByCli) return;
+                didChange = true;
+                target.model = nextModelId;
+                target.requestedModel = nextModelId;
+                target.modelChangedByCli = false;
+                const nextEfforts = modelObj && Array.isArray(modelObj.efforts)
+                    ? modelObj.efforts
+                    : (modelObj ? ['low', 'medium', 'high'] : []);
+                const nextEffort = resolveEffortForModel(nextEfforts, target.effort);
+                if (nextEffort && nextEffort !== target.effort) {
+                    target.effort = nextEffort;
+                    adjustedEffort = nextEffort;
+                } else if (!nextEffort) {
+                    target.effort = null;
+                }
+            });
+            if (didChange) {
+                say(adjustedEffort
+                    ? `Model set to ${chosenLabel} (effort adjusted to ${effortLabel(adjustedEffort)})`
+                    : `Model set to ${chosenLabel}`);
+            }
         });
-        say('Model updated for this session');
-    });
+    }
 
-    host.querySelector(`#${CSS.escape(idEffortMenu)}`)?.addEventListener('change', e => {
-        store.update(s => {
-            const target = s.sessions.find(x => x.id === session.id);
-            if (target) target.effort = e.detail.value;
+    for (const btn of host.querySelectorAll('[data-pick-effort]')) {
+        btn.addEventListener('click', () => {
+            const nextEffort = btn.dataset.pickEffort;
+            let didChange = false;
+            store.update(s => {
+                const target = s.sessions.find(x => x.id === session.id);
+                if (!target || target.effort === nextEffort) return;
+                didChange = true;
+                target.effort = nextEffort;
+            });
+            if (didChange) say(`Effort set to ${effortLabel(nextEffort)}`);
         });
-        say(`Effort set to ${effortLabel(e.detail.value)}`);
-    });
+    }
 
     host.querySelector(`#${CSS.escape(idModeMenu)}`)?.addEventListener('change', e => {
         store.update(s => {

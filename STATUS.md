@@ -2,16 +2,15 @@
 
 ## Now
 
-**Round:** Part 1 — Screen 1 polish pass (7 refinements shipped in `0819df7`; owner added 1 follow-up: merge Model & Effort selector, awaiting `/clear` + `go`).
-**Build:** none yet (part 2); no Playwright suite yet. Prototype server running detached in tray on `http://127.0.0.1:5179/index.html` (`0819df7`).
-**Done this session:** Built, verified (20/20 headless Chrome, 0 errors, `tokens.mjs` 60/60, `align.mjs` 197/197 Sessions & 20/20 Settings), committed (`0819df7`) and pushed all 7 Screen 1 refinements. Owner requested one additional Screen 1 refinement: merge Model and Effort in the composer footer.
-**In flight:** None — clean working tree.
+**Round:** Part 1 — Screen 1 polish pass (all 7 refinements in `0819df7` + merged Model & Effort composer selector shipped; awaiting owner check on live prototype).
+**Build:** none yet (part 2); no Playwright suite yet. Prototype server running detached in tray on `http://127.0.0.1:5179/index.html`.
+**Done this session:** Merged the composer's separate Model and Effort selectors in `ui/session-view.js` + `ui/agora.css` into one unified `Model · Effort ▾` trigger opening a stay-open `hk-popover` with the account's model list (`.hk-menu-item` single-choice) and live per-model segmented Effort control (`.hk-segmented` with automatic step-down fallback when switching to models with fewer effort levels, preserving `modelChangedByCli` warning tint and note until a model is explicitly chosen). Verified 13/13 interactive checks in headless Chrome (0 console/page errors), `tokens.mjs` 60/60, and `align.mjs` (197/197 Sessions, 199/199 with Model & Effort popover open, 20/20 Settings).
+**In flight:** None — clean working tree after commit.
 **Left on disk:** Prototype server running detached in tray on `http://127.0.0.1:5179/index.html`.
-**Exact next step:** Once the owner confirms `go` (or tweaks the layout), merge the composer's separate Model and Effort selectors in `ui/session-view.js` + `ui/agora.css` into one unified control (`Opus 4.6 · High ▾`) opening a stay-open `hk-popover` with the account's model list and a segmented Effort control that updates live for the chosen model (falling back cleanly if a model offers fewer effort levels, and keeping any `modelChangedByCli` warning state); re-verify in headless Chrome + `tokens.mjs` + `align.mjs`, update `PROJECT_MANIFEST.md` & `STATUS.md`, commit, and push.
+**Exact next step:** Wait for the owner's feedback/sign-off on Screen 1 at `http://127.0.0.1:5179/index.html` (covering the 7 refinements from `0819df7` and the merged Model & Effort selector). Once Screen 1 is agreed, add its § Done line and proceed to Screen 2 on the owner's "go".
 **Not yet confirmed by the owner:**
-1. "Go" (or layout tweak) on the merged Model & Effort popover design above.
-2. Final Screen 1 sign-off on `http://127.0.0.1:5179/index.html` (all 7 refinements from `0819df7` + merged Model & Effort).
-**Waiting on the owner:** `/clear`, then `go` (or any tweak to the merged Model & Effort design).
+1. Screen 1 sign-off on `http://127.0.0.1:5179/index.html` (all 7 refinements from `0819df7` + merged Model & Effort selector).
+**Waiting on the owner:** Screen 1 review & sign-off (or any follow-up tweaks).
 **Part 1 in `agy`:** Playwright reach check is provisional until Claude in `house-style` reruns it.
 **Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header, Top bar drawer toggle (`After nav`), blue drop-insertion lines, visible Inspector `↑/↓` card buttons, per-session transcript controls in Title menu.
 **Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav`, `2×2 grid`, `/4` cap, no pane focus, Find in header & accounts-only tray settled):
