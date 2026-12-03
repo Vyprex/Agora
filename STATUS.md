@@ -2,15 +2,22 @@
 
 ## Now
 
-**Round:** Part 1 — Screen 1 overhaul (verified in headless Chrome; awaiting owner browser sign-off).
-**Build:** none yet (part 2); no Playwright suite yet. Headless Chrome CDP verification passed 33/33 checks with 0 console/page errors, house `tokenAudit` 60/60 (0 off), and house `alignAudit` 197/197 (0 off).
-**Done this session:** Verified all 10 Screen 1 UI files in headless Chrome via CDP; fixed two cross-cutting bugs found during verification — `popstate` in `ui/app.js` no longer triggers redundant re-renders when `layers.js` pops history on layer close, and `withPreservedPopover` (`ui/session-view.js`, used by `ui/app.js` and `ui/popout.js`) closes open popovers cleanly before `innerHTML` replacement and reopens stay-open multi-control popovers without leaving detached elements on the layer stack; fixed all 8 initial house `alignAudit` offsets in `ui/agora.css` and `ui/screens/sessions.js` (`text-box: trim-both cap alphabetic` and `.ag-drawer-title-pair`); updated `PROJECT_MANIFEST.md`; committed and pushed Screen 1; started detached prototype server on port 5179 via `tray.ps1`.
-**In flight:** None — all Screen 1 changes committed and pushed.
-**Left on disk:** Nothing uncommitted in the repo. Prototype server running detached in the notification tray on `http://127.0.0.1:5179/index.html`.
-**Exact next step:** Wait for the owner's browser review of Screen 1 at `http://127.0.0.1:5179/index.html`. On approval, record Screen 1 in `§ Done` and ask for `go` on Screen 2 (Start & Switch dialogs); if adjustments are requested, make and verify them in a follow-up commit.
+**Round:** Part 1 — Screen 1 polish pass (owner reviewed `c0e1cc8` and gave 7 refinements; proposal awaiting `go`).
+**Build:** none yet (part 2); no Playwright suite yet. Prototype server running detached in tray on `http://127.0.0.1:5179/index.html` (`c0e1cc8`).
+**Done this session:** Verified Screen 1 in headless Chrome (33/33 checks, 0 errors, house `tokenAudit` 60/60, `alignAudit` 197/197), fixed popover re-render/layer-stack and `popstate` bugs plus 8 alignment offsets, committed & pushed `c0e1cc8`, started tray server on `:5179`, and collected the owner's 7 Screen 1 review items.
+**In flight:** None — clean working tree after handover commit.
+**Left on disk:** Prototype server running detached in tray on `http://127.0.0.1:5179/index.html`.
+**Exact next step:** Once the owner confirms `go` (or adjusts any of the 7 items), build all 7 Screen 1 refinements, re-verify in headless Chrome (including `tokenAudit` & `alignAudit`), commit, push, and reload `:5179`:
+1. Resizable Inspector panel (left-edge handle, `220–420px`, double-click reset to `288px`; shared default width across panes/sessions).
+2. Fix inline title rename: expand input to full available title width (not capped at 260px) and reset `scrollLeft = 0` so the start of long names stays visible.
+3. Keep session Title menu strictly session-specific; move global Transcript view presets/toggles out of session menu into global Settings (store `ui.transcript`).
+4. Remove visible `↑/↓` reorder buttons from Inspector cards (keep left drag grip + `Shift+↑/↓` keyboard reorder).
+5. Replace blue insertion lines with smooth pointer-driven FLIP reorder animations for drawer sessions/sections/projects and Inspector cards (preserving seamless drag-out from drawer to 2×2 workspace canvas).
+6. Tighten composer box to compact 1-row resting height (`rows="1"`, `min-height: 36px`, tighter wrap/footer padding) while keeping auto-grow up to `160px`.
+7. Remove Sessions drawer toggle from Top bar; put collapse button left of "Sessions" in drawer header; when collapsed, reveal an uncollapse button at the left edge middle on pointer proximity (with subtle attention dot if a session needs you; `Ctrl+B` still toggles).
 **Not yet confirmed by the owner:**
-1. Screen 1 browser review & sign-off (drawer organization, drag/`Shift+↑/↓` reorder, Customize view, layouts `Alt+1..4`, inline rename, Title menu transcript presets, Inspector docked vs slide-over, Context overview dialog, right-click context menu, Markdown/timelines/diffs, `Ctrl+F` Find, `?` shortcuts).
-**Waiting on the owner:** Browser review of Screen 1 (and `/clear` + `go` for the next session).
+1. "Go" (or adjustments) on the 7 proposed Screen 1 refinements above (plus final Screen 1 sign-off after they land).
+**Waiting on the owner:** `/clear`, then `go` (with any tweaks to the 7 items).
 **Part 1 in `agy`:** Playwright reach check is provisional until Claude in `house-style` reruns it.
 **Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header.
 **Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav`, `2×2 grid`, `/4` cap, no pane focus, Find in header & accounts-only tray settled):
