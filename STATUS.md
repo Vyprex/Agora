@@ -2,19 +2,21 @@
 
 ## Now
 
-**Round:** Part 1 — The concept (in flight; owner reviewed Screen 1 and asked for a thorough craft, usability, and session-lifecycle overhaul before moving to Screen 2).
-**Build:** none yet (part 2); no Playwright suite yet (code unchanged since verified commit `e9d9aca`; prototype server running detached on loopback port 5178).
-**Done this session:** Started the detached prototype server via Windows (`ui/house-kit/tools/serve.mjs 5178`), audited the rendered Screen 1 in 1-pane and 2-pane split views via headless Chrome CDP, researched desktop multi-agent UX across Claude Code Desktop, OpenAI Codex Desktop, Google Antigravity 2.0, Zed Agent Panel, Conductor, Superset/Paradev, and cmux, and prepared a plain-language Screen 1 Craft & Lifecycle Overhaul proposal for the owner's go/change.
-**In flight:** None — no code edits yet; waiting on the owner's choices on the Screen 1 Craft & Lifecycle Overhaul proposal before building.
-**Left on disk:** none (detached prototype server running on port 5178; close its minimized console window to stop).
-**Exact next step:** After `/clear` and the owner's answers on the 4 design questions (1: drop `Ended today` and split drawer into `Needs you` / `Working` / `Ready` + optional Project grouping & pinning; 2: left-aligned anchored user prompts, rich Markdown + copyable code blocks, auto-scroll to latest + Jump-to-latest pill, grouped tool-call timelines, and compact changed-files summary; 3: customizability scope — resizable drawer, Status vs Project grouping, Pin, Comfortable vs Compact rows, Focused vs Wide reading width, layout presets & keyboard shortcuts, right-click row menu; 4: subtle chrome-vs-canvas surface layering + fixing narrow-pane `n..` truncation, human permission-mode labels, real maximize icon, slim scrollbars, clickable Context popover, and compact background-task pill), build the overhaul in `ui/`, verify in headless Chrome CDP, commit and push, then present for browser review.
-**Not yet confirmed by the owner:**
-1. Screen 1 Craft & Lifecycle Overhaul scope and the 4 design choices proposed at handover (before coding).
-2. Final Screen 1 sign-off in the browser once the overhaul is built.
-**Waiting on the owner:** Answers on the Screen 1 Craft & Lifecycle Overhaul proposal, then `/clear` and `go`.
-**Part 1 in `agy`:** Playwright reach check (Chrome & WebView2 debugging port) is provisional until a Claude session in `house-style` reruns it; Playwright is not installed locally yet.
-**Turned-down alternatives (agreed):** Narrow 80 px left rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab` & `Pane corner` toggle variants, `Snap bar` drop variant, explicit pane focus, drawer search box, `Split right`/`Split down` in pane `⋮`, hover-to-peek drawer overlay, individual sessions in the tray, splitting deeper than `/4`, colliding 3×3 drop grid, closing a pane resizing sibling panes, Bell in navigation, tabs inside panes, floating overlapping windows, 3-row session header. (Note: owner asked to revisit sensible customizability including Project grouping and removing `Ended today`.)
-**Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav` toggle, `2×2 grid` drop, `/4` tiling cap, no explicit pane focus, Find in header & accounts-only tray settled):
+**Round:** Part 1 — Screen 1 overhaul (in flight; owner said `go`).
+**Build:** none yet (part 2); no Playwright suite yet (5 UI files uncommitted on `e9d9aca`; prototype server on port 5178 if running).
+**Done this session:** Agreed Screen 1 design (Inspector configurable & closed by default; Balanced transcript preset + 4 live toggles; By status drawer grouping; movable Inspector cards, sessions & custom/project sections; unread dot; per-turn changed-files pill; live elapsed timers; copy actions; `?` shortcuts). Wrote Steps 1–3 on disk.
+**In flight (uncommitted):** `ui/markdown.js` (Markdown + syntax tint + Copy/Wrap), `ui/format.js` (`TRANSCRIPT_PRESETS`, `normalizeTranscript`, `computeSessionStats`, `permissionModeLabel`, `effortLabel`, `fmtElapsed`, `fmtCurrency`), `ui/workspace.js` (`applyLayoutPreset`), `ui/proto/data.js` (enriched sessions + new `ui` prefs), `ui/session-view.js` (inline title rename, Title menu `v`, collapsible/reorderable Inspector, Context dialog, grouped timelines, Clean fold, changed-files pill, `↓ Latest`, live elapsed timers).
+**Left on disk:** Those 5 uncommitted UI files (do not commit until Steps 4–6 pass).
+**Exact next step:** Finish Screen 1 in a fresh context:
+1. `ui/app.js`, `ui/shell.js`, `ui/popout.js`: wire actions called by `ui/session-view.js` (`renameSession`, `togglePinSession`, `toggleUnreadSession`, `moveSessionToSection`, `promptNewSection`, `forkSession`, `endSession`, `toggleInspector`, `applyLayout`, `openShortcuts`), clear `unread` on open, add shortcuts & new-section dialogs, wire keys (`Ctrl+I`, `Alt+1..4`, `R`, `P`, `U`, `?`).
+2. `ui/screens/sessions.js`: drop `Ended today` (keep `failedResume` under `Needs you`); `Needs you`/`Working`/`Ready` + `By project`; Pinned + custom sections (drag-reorder sections, project groups & sessions + `Shift+↑/↓`); resizable drawer; Customize view popover; right-click row menu + unread dot.
+3. `ui/agora.css`: surface contrast, slim scrollbars, Title menu, Inspector docked vs `@container` slide-over, Context dialog, Markdown/code/diff/timeline/Latest-pill & drawer styles, narrow-pane truncation fix.
+4. Verify in headless Chrome CDP (1/2/4-pane, Inspector docked & slide-over, Context dialog, presets, 0 console errors), update `PROJECT_MANIFEST.md` & `STATUS.md`, commit all UI work & push, give numbered browser checks.
+**Not yet confirmed by the owner:** Final Screen 1 browser sign-off once finished.
+**Waiting on the owner:** `/clear` and `go`.
+**Part 1 in `agy`:** Playwright reach check is provisional until Claude in `house-style` reruns it.
+**Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header.
+**Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav`, `2×2 grid`, `/4` cap, no pane focus, Find in header & accounts-only tray settled):
 
 2. **Near-limit mark**: whether & when marked (Claude `allowed_warning`; `agy` fraction). (part 5)
 3. **Profile own vs linked entries** (junctions, hard links vs symlinks/dev mode; `installation_id`,
