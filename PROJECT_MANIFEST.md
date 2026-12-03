@@ -224,11 +224,13 @@ app alone leaves the prototype behind for good.
   panes steady when closing or popping out, returning to the empty canvas with *New session* only
   when the last session closes; no explicit pane focus — clicking a drawer row toggles a session
   open into an empty slot/split or hides it, dragging onto a pane replaces/swaps, clamped draggable
-  dividers, maximize/restore beside hide), resizable (220–420 px) smooth-sliding live Sessions
+  dividers with quiet-when-default double-click equalize, maximize/restore beside hide), resizable
+  (220–420 px, quiet-when-default double-click reset to 276 px) smooth-sliding live Sessions
   drawer with collapse button left of "Sessions" in the drawer header and left-edge middle
   proximity reveal button (showing a subtle attention dot when collapsed; `Ctrl+B` still toggles),
   CLI filter, `By status` / `By project` grouping, `Pinned` and custom sections, smooth
-  pointer-driven lifted floating-card FLIP reorder with clean recessed placeholders (preserving
+  pointer-driven lifted floating-card FLIP reorder (pointer-position hit-testing against
+  untransformed layout midpoints) with clean recessed placeholders (preserving
   seamless cursor-following drag-out to the 2×2 canvas) and `Shift+↑/↓`
   keyboard reorder with focus restoration, Customize view popover (grouping, density, reading
   width, layouts, new section, shortcuts), right-click / `⋮` context menu (inline rename, pin,
@@ -236,14 +238,16 @@ app alone leaves the prototype behind for good.
   standalone synchronized pop-out windows.
 - **Session view, Inspector, Markdown renderer, Find & jump rail** (`ui/session-view.js`,
   `ui/markdown.js`, `ui/format.js`, `ui/reorder.js`, `ui/agora.css`): single-line pane bar
-  (full-header inline click-to-rename title that temporarily hides right-side controls and keeps
-  `scrollLeft = 0`, session-specific Title menu
-  with global Transcript view presets and live toggles in Settings under `ui.transcript`, clickable
-  account/quota chip opening live window bars, clock-anchored reset countdowns, pace, switch and
-  terminal handoff, Find, Inspector toggle, Maximize, Hide; narrow-pane `@container` truncation
-  keeps every action inside the bar), resizable (220–420 px left-edge handle, double-click reset to
-  288 px, shared across panes), collapsible and pointer-FLIP lifted-card / `Shift+↑/↓` reorderable
-  right Session Inspector (Environment, Context, Session stats, Changed files, Plan & background;
+  (content-sized inline click-to-rename title that temporarily hides other header controls, grows
+  with its text from `96 px` up to the header width, and keeps `scrollLeft = 0`, session-specific
+  Title menu with global Transcript view presets and live toggles in Settings under `ui.transcript`,
+  clickable account/quota chip opening live window bars, clock-anchored reset countdowns, pace,
+  switch and terminal handoff, Find, Inspector toggle, Maximize, Hide; narrow-pane `@container`
+  truncation keeps every action inside the bar), resizable (220–420 px left-edge handle,
+  quiet-when-default double-click reset to 288 px, shared across panes), collapsible and
+  pointer-FLIP lifted-card (pointer-position hit-testing against untransformed layout midpoints) /
+  `Shift+↑/↓` reorderable right Session Inspector (Environment, Context, Session stats, Changed
+  files, Plan & background;
   docked on wide panes and slide-over with backdrop on narrow panes, plus Full Context Overview
   dialog), safe Markdown renderer with syntax-highlighted copyable code blocks, conversation stream
   with grouped exploratory tool timelines, diff line numbers, per-turn changed-files pills, sticky

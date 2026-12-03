@@ -1554,7 +1554,6 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
 
 .ag-pane-title-wrap.is-renaming {
     flex: 1 1 0;
-    width: 100%;
 }
 
 .ag-pane-start.is-renaming .ag-pane-repo,
@@ -1594,8 +1593,11 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
 }
 
 .ag-pane-title-input {
-    width: 100%;
-    min-width: 80px;
+    field-sizing: content;
+    width: auto;
+    flex: 0 1 auto;
+    min-width: 96px;
+    max-width: 100%;
     box-sizing: border-box;
     height: 26px;
     padding: 0 8px;

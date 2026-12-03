@@ -25,7 +25,7 @@ import {
     stateTone,
 } from './format.js';
 import { renderMarkdown } from './markdown.js';
-import { flipAnimate, isReducedMotion } from './reorder.js';
+import { findPointerReorderTarget, flipAnimate, isReducedMotion } from './reorder.js';
 
 const expandedItems = new Set();
 const expandedDiffs = new Set();
@@ -1987,6 +1987,7 @@ function wireInspectorResizer(host, store) {
     };
 
     handle.addEventListener('dblclick', () => {
+        if (clampInspectorWidth(store.get().ui.inspectorWidth) === INSPECTOR_DEFAULT_W) return;
         applyWidth(INSPECTOR_DEFAULT_W);
         store.update(s => { s.ui.inspectorWidth = INSPECTOR_DEFAULT_W; });
     });
@@ -2069,17 +2070,16 @@ function wireInspectorCardReorder(host, paneId, store) {
             const initialOrder = [...listEl.querySelectorAll('.ag-insp-card')].map(el => el.dataset.inspCard);
             let dragging = false;
             let clone = null;
-            let startRect = null;
 
             const beginDrag = () => {
                 dragging = true;
-                startRect = card.getBoundingClientRect();
+                const rect = card.getBoundingClientRect();
                 clone = card.cloneNode(true);
                 clone.classList.add('ag-flip-floating');
-                clone.style.left = `${startRect.left}px`;
-                clone.style.top = `${startRect.top}px`;
-                clone.style.width = `${startRect.width}px`;
-                clone.style.height = `${startRect.height}px`;
+                clone.style.left = `${rect.left}px`;
+                clone.style.top = `${rect.top}px`;
+                clone.style.width = `${rect.width}px`;
+                clone.style.height = `${rect.height}px`;
                 doc.body.append(clone);
                 card.classList.add('ag-flip-placeholder');
                 doc.body.classList.add('ag-flip-reordering');
@@ -2101,23 +2101,9 @@ function wireInspectorCardReorder(host, paneId, store) {
                 if (ev.clientY < listRect.top + 28) listEl.scrollTop -= 8;
                 else if (ev.clientY > listRect.bottom - 28) listEl.scrollTop += 8;
 
-                const centerY = startRect.top + dy + startRect.height / 2;
                 const siblings = [...listEl.querySelectorAll('.ag-insp-card')];
                 const curIdx = siblings.indexOf(card);
-                let targetIdx = curIdx;
-
-                for (let i = 0; i < siblings.length; i++) {
-                    if (i === curIdx) continue;
-                    const rect = siblings[i].getBoundingClientRect();
-                    const mid = rect.top + rect.height / 2;
-                    if (i < curIdx && centerY < mid) {
-                        targetIdx = i;
-                        break;
-                    }
-                    if (i > curIdx && centerY > mid) {
-                        targetIdx = i;
-                    }
-                }
+                const targetIdx = findPointerReorderTarget(siblings, curIdx, ev.clientY);
 
                 if (targetIdx !== curIdx) {
                     flipAnimate(listEl, '.ag-insp-card', () => {
@@ -2200,7 +2186,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     wireInspectorResizer(host, store);
     wireInspectorCardReorder(host, paneId, store);
 
-    // Inline click-to-rename on session title (temporarily hides right-side controls so input spans full header).
+    // Inline click-to-rename on session title (temporarily hides other header controls while the input sizes to its text up to the header width).
     const beginInlineRename = () => {
         const wrap = host.querySelector(`[data-title-wrap="${CSS.escape(paneId)}"]`);
         if (!wrap || wrap.querySelector('.ag-pane-title-input')) return;

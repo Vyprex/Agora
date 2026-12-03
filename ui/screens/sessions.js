@@ -5,7 +5,7 @@
 import { iconSvg } from '../house-kit/icons.js';
 import { close, say } from '../house-kit/layers.js';
 import { collectNeedsAttention, esc, fmtRemaining, stateTone } from '../format.js';
-import { flipAnimate, isReducedMotion } from '../reorder.js';
+import { findPointerReorderTarget, flipAnimate, getLayoutVerticalBounds, isReducedMotion } from '../reorder.js';
 import { renderSessionView } from '../session-view.js';
 import {
     allowedSplitZones,
@@ -757,17 +757,16 @@ function wireDrawerGroupReorder(container, store) {
             const initialOrder = [...listEl.querySelectorAll(selector)].map(el => el.dataset.groupId);
             let dragging = false;
             let clone = null;
-            let startRect = null;
 
             const beginDrag = () => {
                 dragging = true;
-                startRect = bar.getBoundingClientRect();
+                const rect = bar.getBoundingClientRect();
                 clone = bar.cloneNode(true);
                 clone.classList.add('ag-flip-floating', 'ag-flip-floating-bar');
-                clone.style.left = `${startRect.left}px`;
-                clone.style.top = `${startRect.top}px`;
-                clone.style.width = `${startRect.width}px`;
-                clone.style.height = `${startRect.height}px`;
+                clone.style.left = `${rect.left}px`;
+                clone.style.top = `${rect.top}px`;
+                clone.style.width = `${rect.width}px`;
+                clone.style.height = `${rect.height}px`;
                 document.body.append(clone);
                 groupEl.classList.add('ag-flip-placeholder');
                 document.body.classList.add('ag-flip-reordering');
@@ -788,23 +787,9 @@ function wireDrawerGroupReorder(container, store) {
                 if (ev.clientY < listRect.top + 28) listEl.scrollTop -= 8;
                 else if (ev.clientY > listRect.bottom - 28) listEl.scrollTop += 8;
 
-                const centerY = startRect.top + dy + startRect.height / 2;
                 const siblings = [...listEl.querySelectorAll(selector)];
                 const curIdx = siblings.indexOf(groupEl);
-                let targetIdx = curIdx;
-
-                for (let i = 0; i < siblings.length; i++) {
-                    if (i === curIdx) continue;
-                    const rect = siblings[i].getBoundingClientRect();
-                    const mid = rect.top + rect.height / 2;
-                    if (i < curIdx && centerY < mid) {
-                        targetIdx = i;
-                        break;
-                    }
-                    if (i > curIdx && centerY > mid) {
-                        targetIdx = i;
-                    }
-                }
+                const targetIdx = findPointerReorderTarget(siblings, curIdx, ev.clientY);
 
                 if (targetIdx !== curIdx) {
                     flipAnimate(listEl, selector, () => {
@@ -916,23 +901,22 @@ function wireDrawerRowPointerDrag(container, store, actions, groups) {
             let dragging = false;
             let overCanvas = false;
             let clone = null;
-            let startRect = null;
             let hoveredCollapsedGroupKey = null;
             let hoveredPaneDrop = null; // { paneId, zone }
             let hoveredCanvasZone = null;
 
             const beginDrag = () => {
                 dragging = true;
-                startRect = row.getBoundingClientRect();
+                const rect = row.getBoundingClientRect();
                 clone = row.cloneNode(true);
                 clone.classList.add('ag-flip-floating', 'ag-flip-floating-row');
                 if (drawerEl.classList.contains('density-compact')) {
                     clone.classList.add('ag-flip-floating-compact');
                 }
-                clone.style.left = `${startRect.left}px`;
-                clone.style.top = `${startRect.top}px`;
-                clone.style.width = `${startRect.width}px`;
-                clone.style.height = `${startRect.height}px`;
+                clone.style.left = `${rect.left}px`;
+                clone.style.top = `${rect.top}px`;
+                clone.style.width = `${rect.width}px`;
+                clone.style.height = `${rect.height}px`;
                 document.body.append(clone);
                 row.classList.add('ag-flip-placeholder');
                 document.body.classList.add('ag-flip-reordering');
@@ -1002,15 +986,14 @@ function wireDrawerRowPointerDrag(container, store, actions, groups) {
                     return;
                 }
 
-                const centerY = startRect.top + (ev.clientY - startY) + startRect.height / 2;
+                const pointerY = ev.clientY;
                 const rowsInGroup = [...targetGroupEl.querySelectorAll('.ag-drawer-row')];
                 const alreadyInGroup = rowsInGroup.includes(row);
 
                 if (!alreadyInGroup) {
                     let insertBeforeEl = null;
                     for (const sib of rowsInGroup) {
-                        const rect = sib.getBoundingClientRect();
-                        if (centerY < rect.top + rect.height / 2) {
+                        if (pointerY < getLayoutVerticalBounds(sib).mid) {
                             insertBeforeEl = sib;
                             break;
                         }
@@ -1024,19 +1007,7 @@ function wireDrawerRowPointerDrag(container, store, actions, groups) {
                 }
 
                 const curIdx = rowsInGroup.indexOf(row);
-                let targetIdx = curIdx;
-                for (let i = 0; i < rowsInGroup.length; i++) {
-                    if (i === curIdx) continue;
-                    const rect = rowsInGroup[i].getBoundingClientRect();
-                    const mid = rect.top + rect.height / 2;
-                    if (i < curIdx && centerY < mid) {
-                        targetIdx = i;
-                        break;
-                    }
-                    if (i > curIdx && centerY > mid) {
-                        targetIdx = i;
-                    }
-                }
+                const targetIdx = findPointerReorderTarget(rowsInGroup, curIdx, pointerY);
 
                 if (targetIdx !== curIdx) {
                     flipAnimate(listEl, '.ag-drawer-row', () => {
@@ -1465,6 +1436,7 @@ function wireDrawerResizer(container, store) {
     if (!ws || !handle) return;
 
     handle.addEventListener('dblclick', () => {
+        if (clampDrawerWidth(store.get().ui.drawerWidth) === DRAWER_DEFAULT_W) return;
         ws.style.setProperty('--ag-drawer-w', `${DRAWER_DEFAULT_W}px`);
         store.update(s => { s.ui.drawerWidth = DRAWER_DEFAULT_W; });
     });
@@ -1636,6 +1608,7 @@ function applySplitGrid(splitEl, dir, ratio) {
 
 function wireSplitter(divider, splitEl, node, store, actions) {
     divider.addEventListener('dblclick', () => {
+        if (Math.abs(node.ratio - 0.5) < 0.001) return;
         store.update(s => { s.ui.layout = setSplitRatio(s.ui.layout, node.id, 0.5); });
     });
 
