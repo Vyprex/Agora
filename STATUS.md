@@ -2,15 +2,16 @@
 
 ## Now
 
-**Round:** Part 1 — Screen 1 polish pass (all 7 refinements implemented, verified, committed & pushed; awaiting owner review on `:5179`).
-**Build:** none yet (part 2); no Playwright suite yet. Prototype server running detached in tray on `http://127.0.0.1:5179/index.html`.
-**Done this session:** Implemented all 7 Screen 1 refinements (resizable Inspector `220–420px` with `288px` double-click reset; full-width inline title rename with `scrollLeft = 0`; session-specific Title menu with global Transcript view moved to Settings under `ui.transcript`; removed visible `↑/↓` Inspector card buttons while keeping drag grip + `Shift+↑/↓`; replaced blue insertion lines with pointer-driven FLIP reorder animations for drawer rows/sections/projects and Inspector cards while preserving drag-out to the 2×2 canvas; compact 1-row `36–160px` auto-growing composer; moved drawer collapse button left of "Sessions" in drawer header with left-edge middle proximity reveal button and subtle attention dot when collapsed), verified in headless Chrome (20/20 interactive checks, 0 errors, house `tokens.mjs` 60/60, `align.mjs` 197/197 Sessions & 20/20 Settings), updated `PROJECT_MANIFEST.md`, committed and pushed.
+**Round:** Part 1 — Screen 1 polish pass (7 refinements shipped in `0819df7`; owner added 1 follow-up: merge Model & Effort selector, awaiting `/clear` + `go`).
+**Build:** none yet (part 2); no Playwright suite yet. Prototype server running detached in tray on `http://127.0.0.1:5179/index.html` (`0819df7`).
+**Done this session:** Built, verified (20/20 headless Chrome, 0 errors, `tokens.mjs` 60/60, `align.mjs` 197/197 Sessions & 20/20 Settings), committed (`0819df7`) and pushed all 7 Screen 1 refinements. Owner requested one additional Screen 1 refinement: merge Model and Effort in the composer footer.
 **In flight:** None — clean working tree.
-**Left on disk:** Prototype server running detached in tray on `http://127.0.0.1:5179/index.html` (serves `ui/` directly from disk; reload to see changes).
-**Exact next step:** Owner reloads `http://127.0.0.1:5179/index.html` and reviews the 7 Screen 1 refinements. On sign-off, close Screen 1 in `STATUS.md § Done` and propose Screen 2 (Start & Switch dialogs) for `go`.
+**Left on disk:** Prototype server running detached in tray on `http://127.0.0.1:5179/index.html`.
+**Exact next step:** Once the owner confirms `go` (or tweaks the layout), merge the composer's separate Model and Effort selectors in `ui/session-view.js` + `ui/agora.css` into one unified control (`Opus 4.6 · High ▾`) opening a stay-open `hk-popover` with the account's model list and a segmented Effort control that updates live for the chosen model (falling back cleanly if a model offers fewer effort levels, and keeping any `modelChangedByCli` warning state); re-verify in headless Chrome + `tokens.mjs` + `align.mjs`, update `PROJECT_MANIFEST.md` & `STATUS.md`, commit, and push.
 **Not yet confirmed by the owner:**
-1. Screen 1 final sign-off after checking the 7 polish refinements on `http://127.0.0.1:5179/index.html`.
-**Waiting on the owner:** Reload `http://127.0.0.1:5179/index.html` to test the 7 refinements, then `/clear` and reply with sign-off or any tweaks.
+1. "Go" (or layout tweak) on the merged Model & Effort popover design above.
+2. Final Screen 1 sign-off on `http://127.0.0.1:5179/index.html` (all 7 refinements from `0819df7` + merged Model & Effort).
+**Waiting on the owner:** `/clear`, then `go` (or any tweak to the merged Model & Effort design).
 **Part 1 in `agy`:** Playwright reach check is provisional until Claude in `house-style` reruns it.
 **Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header, Top bar drawer toggle (`After nav`), blue drop-insertion lines, visible Inspector `↑/↓` card buttons, per-session transcript controls in Title menu.
 **Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav`, `2×2 grid`, `/4` cap, no pane focus, Find in header & accounts-only tray settled):
