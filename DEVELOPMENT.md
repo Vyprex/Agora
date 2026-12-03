@@ -59,10 +59,12 @@ endings (`core.autocrlf` is on); `.gitattributes` keeps shell scripts and `.gith
 - **Start multi-minute runs detached to a log with a closing sentinel**
   (`run ended: exit <code>`), never watched with `tail -f` / `tail -F` (leaked watchers
   outlive the run). PowerShell `*>` writes UTF-16LE, so Bash readers strip `\0`.
-- **Under `agy`, a command ends every process it started when it finishes**: a server or app
-  it starts is gone about a second later, and `agy`'s own background task lasts only for the
-  session. What stays up for the owner is started through Windows, so it is no child of the
-  command, hidden, under house-style's `tools/tray.ps1`: it runs the command with no window,
+- **What stays up for the owner is started through Windows, under any tool**, so it is no
+  child of the session: under `agy` a command ends every process it started when it finishes
+  (a server or app is gone about a second later), and a background task, `agy`'s or Claude
+  Code's, is the session's (`agy`'s lasts only for the session, Claude Code's is stopped when
+  the machine runs short of memory) and shows the owner nothing to stop it by. It is started
+  hidden, under house-style's `tools/tray.ps1`: it runs the command with no window,
   as one icon in the notification area (its name and port as tooltip; **Open**, or a click,
   opens the address; **Stop** ends it), gone when the command ends; on a fixed port, since
   its output reaches no one:
@@ -156,8 +158,8 @@ served by the kit copy's own `tools/serve.mjs` (which serves the folder holding 
 browser refuses the kit's modules from a file), given port `0` for a free one, and opened at the
 address it prints, `/index.html`, in the desktop browser; a prototype that is built first is
 built and opened from its built page.
-The session starts it for the owner, detached and on a fixed port, and gives the address
-(under `agy`, as a tray icon started through Windows: *The shells on this machine*).
+The session starts it for the owner on a fixed port, as a tray icon started through Windows
+(*The shells on this machine*), never as its own background task, and gives the address.
 
 The prototype is checked in a real browser, in real time: for repeatable Web UI regression
 suites, use Playwright (semantic locators, auto-waiting, isolated browser contexts with no
