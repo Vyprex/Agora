@@ -1,10 +1,9 @@
 // Polished Session View shared across tiled panes and standalone pop-out windows.
 // Identical across CLIs (adapter-lacked controls omitted). Features inline title rename,
-// unified Title menu with 4 transcript presets + 4 live toggles, collapsible & reorderable
-// right Session Inspector (docked when wide, slide-over when narrow), Full Context Overview,
-// rich Markdown + copyable code blocks, grouped exploratory tool timelines, per-turn
-// changed-files pills, sticky auto-scroll with Jump-to-latest, zero-DOM-mutation Find, and
-// right-edge prompt jump rail.
+// session-specific Title menu, collapsible, resizable & pointer-FLIP reorderable right Session
+// Inspector (docked when wide, slide-over when narrow), Full Context Overview, rich Markdown +
+// copyable code blocks, grouped exploratory tool timelines, per-turn changed-files pills, sticky
+// auto-scroll with Jump-to-latest, zero-DOM-mutation Find, and right-edge prompt jump rail.
 
 import { iconSvg } from './house-kit/icons.js';
 import { close, closeDialog, openDialog, say, topLayer } from './house-kit/layers.js';
@@ -24,9 +23,9 @@ import {
     permissionModeLabel,
     stateLabel,
     stateTone,
-    TRANSCRIPT_PRESETS,
 } from './format.js';
 import { renderMarkdown } from './markdown.js';
+import { flipAnimate } from './reorder.js';
 
 const expandedItems = new Set();
 const expandedDiffs = new Set();
@@ -36,6 +35,17 @@ const composerAttachments = new Map();
 const findStates = new Map(); // paneId -> { open, query, activeIndex }
 const findRangesByPane = new Map(); // paneId -> { doc, streamInner, allRanges, currentRange }
 const scrollStateByPane = new Map(); // paneId -> { sessionId, atBottom, scrollTop }
+const pendingInspectorFocusByPane = new Map(); // paneId -> cardId
+
+const INSPECTOR_MIN_W = 220;
+const INSPECTOR_MAX_W = 420;
+const INSPECTOR_DEFAULT_W = 288;
+
+function clampInspectorWidth(w) {
+    const n = Number(w);
+    if (!Number.isFinite(n)) return INSPECTOR_DEFAULT_W;
+    return Math.round(Math.max(INSPECTOR_MIN_W, Math.min(INSPECTOR_MAX_W, n)));
+}
 
 const EXPLORATORY_TOOLS = new Set(['Read', 'Grep', 'Glob', 'List', 'Search', 'Find', 'LS']);
 const INSPECTOR_CARDS = {
@@ -425,7 +435,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const now = Date.now();
     const tone = stateTone(session);
     const takesCommands = !['ended', 'in-terminal', 'stopped-restart'].includes(session.state);
-    const transcript = normalizeTranscript(session);
+    const transcript = normalizeTranscript(state);
     const stats = computeSessionStats(session);
     const contextRatio = Math.min(1, session.contextUsed / Math.max(1, session.contextMax));
     const contextPct = Math.round(contextRatio * 100);
@@ -438,6 +448,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const attached = attachmentsOf(session.id);
 
     const inspectorOpen = isInspectorOpenForPane(state, paneId, paneCount, isMaximized, isPopout);
+    const inspectorWidth = clampInspectorWidth(state.ui.inspectorWidth);
     const readingWidth = state.ui.readingWidth ?? 'focused';
 
     const primaryWindow = acc?.limits?.[0];
@@ -524,7 +535,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const findSt = getFindState(paneId);
 
     host.innerHTML = `
-        <div class="ag-session-shell width-${esc(readingWidth)} ${inspectorOpen ? 'inspector-open' : ''}" data-session-view="${esc(session.id)}" data-pane-root="${esc(paneId)}">
+        <div class="ag-session-shell width-${esc(readingWidth)} ${inspectorOpen ? 'inspector-open' : ''}" data-session-view="${esc(session.id)}" data-pane-root="${esc(paneId)}" style="--ag-inspector-w: ${inspectorWidth}px">
             <header class="ag-pane-bar">
                 <div class="ag-pane-start">
                     ${isPopout ? '' : `
@@ -538,7 +549,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                             <span class="ag-pane-title">${esc(session.title)}</span>
                         </button>
                     </div>
-                    <button type="button" class="ag-title-menu-btn" data-menu="${esc(idTitlePop)}" title="Session menu & transcript view" aria-label="Session menu">
+                    <button type="button" class="ag-title-menu-btn" data-menu="${esc(idTitlePop)}" title="Session menu" aria-label="Session menu">
                         ${iconSvg('opens-here')}
                     </button>
                     ${session.pinned ? `<span class="ag-pane-pin-mark" title="Pinned">${pinSvg()}</span>` : ''}
@@ -629,7 +640,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         </hk-popover>
 
         <hk-popover id="${esc(idTitlePop)}" class="hk-popover ag-title-popover" label="Session menu">
-            ${renderTitlePopover(session, state, cli, transcript, { isPopout, takesCommands })}
+            ${renderTitlePopover(session, state, cli, { isPopout, takesCommands })}
         </hk-popover>
 
         ${inspectorOpen ? `
@@ -670,13 +681,20 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         paneId, idAccountPop, idTitlePop, idInspCustomize, idModelMenu, idEffortMenu, idModeMenu,
         onInteract, onClosePane, onToggleMaximize, onDockBack,
     });
+
+    const pendingCardId = pendingInspectorFocusByPane.get(paneId);
+    if (pendingCardId) {
+        pendingInspectorFocusByPane.delete(paneId);
+        requestAnimationFrame(() => {
+            host.querySelector(`[data-insp-collapse="${CSS.escape(pendingCardId)}"]`)?.focus();
+        });
+    }
 }
 
 // --- Session Title Menu Popover ------------------------------------------------------------------
 
-function renderTitlePopover(session, state, cli, transcript, { isPopout, takesCommands }) {
+function renderTitlePopover(session, state, cli, { isPopout, takesCommands }) {
     const sections = state.ui.customSections ?? [];
-    const presetEntries = Object.entries(TRANSCRIPT_PRESETS);
 
     return `
         <div class="ag-pop-menu-list">
@@ -695,37 +713,6 @@ function renderTitlePopover(session, state, cli, transcript, { isPopout, takesCo
                 <span>${session.unread ? 'Mark as read' : 'Mark as unread'}</span>
                 <kbd class="ag-kbd">U</kbd>
             </button>
-        </div>
-
-        <hr class="ag-pop-sep">
-
-        <div class="ag-pop-section">
-            <div class="ag-pop-label">Transcript view</div>
-            <div class="ag-preset-grid" role="group" aria-label="Transcript presets">
-                ${presetEntries.map(([key, def]) => `
-                    <button type="button" class="ag-preset-btn ${transcript.preset === key ? 'is-active' : ''}" data-transcript-preset="${esc(key)}" title="${esc(def.desc)}">
-                        ${esc(def.label)}
-                    </button>
-                `).join('')}
-            </div>
-            <div class="ag-toggle-checks">
-                <label class="ag-check-row">
-                    <input type="checkbox" data-transcript-flag="showThinking" ${transcript.showThinking ? 'checked' : ''}>
-                    <span>Show thinking</span>
-                </label>
-                <label class="ag-check-row">
-                    <input type="checkbox" data-transcript-flag="groupTools" ${transcript.groupTools ? 'checked' : ''}>
-                    <span>Group read/search steps</span>
-                </label>
-                <label class="ag-check-row">
-                    <input type="checkbox" data-transcript-flag="expandDiffs" ${transcript.expandDiffs ? 'checked' : ''}>
-                    <span>Expand diffs</span>
-                </label>
-                <label class="ag-check-row">
-                    <input type="checkbox" data-transcript-flag="showTurnStats" ${transcript.showTurnStats ? 'checked' : ''}>
-                    <span>Show turn tokens & timing</span>
-                </label>
-            </div>
         </div>
 
         <hr class="ag-pop-sep">
@@ -801,6 +788,7 @@ function renderInspector({ session, state, cli, acc, stats, now, takesCommands, 
 
     return `
         <aside class="ag-inspector" aria-label="Session inspector" data-inspector>
+            <div class="ag-inspector-resizer" data-inspector-resizer role="separator" aria-orientation="vertical" aria-label="Resize session inspector" title="Drag to resize · Double-click to reset"></div>
             <div class="ag-inspector-head">
                 <span class="ag-inspector-title">Inspector</span>
                 <div class="ag-inspector-head-acts">
@@ -814,11 +802,9 @@ function renderInspector({ session, state, cli, acc, stats, now, takesCommands, 
             </div>
 
             <div class="ag-inspector-scroll hk-scroll" data-inspector-cards>
-                ${visibleOrder.length ? visibleOrder.map((cardId, idx) => renderInspectorCard(cardId, {
+                ${visibleOrder.length ? visibleOrder.map(cardId => renderInspectorCard(cardId, {
                     session, state, cli, acc, stats, now, takesCommands,
                     isCollapsed: collapsed.has(cardId),
-                    isFirst: idx === 0,
-                    isLast: idx === visibleOrder.length - 1,
                 })).join('') : `
                     <div class="ag-insp-empty hk-note">
                         All cards are hidden. Use the gear icon above to show cards again.
@@ -830,7 +816,7 @@ function renderInspector({ session, state, cli, acc, stats, now, takesCommands, 
 }
 
 function renderInspectorCard(cardId, ctx) {
-    const { session, state, cli, acc, stats, now, takesCommands, isCollapsed, isFirst, isLast } = ctx;
+    const { session, state, cli, acc, stats, now, takesCommands, isCollapsed } = ctx;
     const title = INSPECTOR_CARDS[cardId];
     let badge = '';
     let bodyHtml = '';
@@ -982,18 +968,14 @@ function renderInspectorCard(cardId, ctx) {
     }
 
     return `
-        <section class="ag-insp-card ${isCollapsed ? 'is-collapsed' : ''}" data-insp-card="${esc(cardId)}" draggable="true">
+        <section class="ag-insp-card ${isCollapsed ? 'is-collapsed' : ''}" data-insp-card="${esc(cardId)}">
             <div class="ag-insp-card-head">
-                <span class="ag-insp-drag" title="Drag to reorder card" aria-hidden="true">${iconSvg('move-handle')}</span>
-                <button type="button" class="ag-insp-toggle" data-insp-collapse="${esc(cardId)}" aria-expanded="${!isCollapsed}">
+                <span class="ag-insp-drag" title="Drag or Shift+↑/↓ to reorder card" aria-hidden="true">${iconSvg('move-handle')}</span>
+                <button type="button" class="ag-insp-toggle" data-insp-collapse="${esc(cardId)}" aria-expanded="${!isCollapsed}" title="Click to collapse · Drag or Shift+↑/↓ to reorder">
                     <span class="ag-insp-card-title">${esc(title)}</span>
                     ${badge ? `<span class="ag-insp-badge hk-figures">${esc(badge)}</span>` : ''}
                     <span class="ag-insp-chev">${iconSvg(isCollapsed ? 'opens-screen' : 'opens-here')}</span>
                 </button>
-                <div class="ag-insp-move-btns">
-                    <button type="button" class="ag-insp-move-btn" data-insp-move="${esc(cardId)}" data-dir="-1" ${isFirst ? 'disabled' : ''} title="Move card up" aria-label="Move ${esc(title)} up">↑</button>
-                    <button type="button" class="ag-insp-move-btn" data-insp-move="${esc(cardId)}" data-dir="1" ${isLast ? 'disabled' : ''} title="Move card down" aria-label="Move ${esc(title)} down">↓</button>
-                </div>
             </div>
             ${isCollapsed ? '' : `<div class="ag-insp-card-body">${bodyHtml}</div>`}
         </section>
@@ -1749,7 +1731,7 @@ function renderComposer({
                     <textarea
                         class="ag-composer-input"
                         data-composer-input
-                        rows="2"
+                        rows="1"
                         placeholder="${takesCommands ? (session.state === 'working' ? 'Queue a message for this turn (/ commands, @ files)…' : 'Message session (/ commands, @ files)…') : 'Session is read-only in its current state.'}"
                         ${takesCommands ? '' : 'disabled'}
                     >${esc(draft)}</textarea>
@@ -1895,68 +1877,202 @@ function wireJumpRailAndScroll(host, paneId, sessionId) {
     rail.addEventListener('pointerleave', hidePreview);
 }
 
-function wireInspectorCardDrag(host, store) {
-    const listEl = host.querySelector('[data-inspector-cards]');
-    if (!listEl) return;
-    let draggingCardId = null;
+function wireInspectorResizer(host, store) {
+    const shell = host.querySelector('.ag-session-shell');
+    const inspector = host.querySelector('[data-inspector]');
+    const handle = host.querySelector('[data-inspector-resizer]');
+    if (!shell || !inspector || !handle) return;
 
-    const clearMarkers = () => {
-        for (const c of listEl.querySelectorAll('.ag-insp-card')) {
-            c.classList.remove('is-dragging', 'drop-before', 'drop-after');
+    const doc = host.ownerDocument;
+    const applyWidth = widthPx => {
+        for (const el of doc.querySelectorAll('.ag-session-shell')) {
+            el.style.setProperty('--ag-inspector-w', `${widthPx}px`);
         }
     };
 
-    for (const card of listEl.querySelectorAll('.ag-insp-card')) {
-        card.addEventListener('dragstart', e => {
-            // Only drag card when grabbing card header, not buttons/inputs inside body.
-            if (e.target.closest('.ag-insp-card-body')) {
-                e.preventDefault();
-                return;
-            }
-            draggingCardId = card.dataset.inspCard;
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData('application/x-agora-insp-card', draggingCardId);
-            card.classList.add('is-dragging');
-        });
-        card.addEventListener('dragend', () => {
-            draggingCardId = null;
-            clearMarkers();
-        });
-        card.addEventListener('dragover', e => {
-            if (!draggingCardId || draggingCardId === card.dataset.inspCard) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-            const rect = card.getBoundingClientRect();
-            const before = e.clientY < rect.top + rect.height / 2;
-            card.classList.toggle('drop-before', before);
-            card.classList.toggle('drop-after', !before);
-        });
-        card.addEventListener('dragleave', () => {
-            card.classList.remove('drop-before', 'drop-after');
-        });
-        card.addEventListener('drop', e => {
-            if (!draggingCardId) return;
-            const targetId = card.dataset.inspCard;
-            if (!targetId || draggingCardId === targetId) return;
-            e.preventDefault();
-            const rect = card.getBoundingClientRect();
-            const before = e.clientY < rect.top + rect.height / 2;
-            const movedId = draggingCardId;
-            draggingCardId = null;
-            clearMarkers();
+    handle.addEventListener('dblclick', () => {
+        applyWidth(INSPECTOR_DEFAULT_W);
+        store.update(s => { s.ui.inspectorWidth = INSPECTOR_DEFAULT_W; });
+    });
 
-            store.update(s => {
-                const order = [...(s.ui.inspectorCardOrder ?? Object.keys(INSPECTOR_CARDS))];
-                const fromIdx = order.indexOf(movedId);
-                if (fromIdx < 0) return;
-                order.splice(fromIdx, 1);
-                let toIdx = order.indexOf(targetId);
-                if (toIdx < 0) toIdx = order.length;
-                if (!before) toIdx += 1;
-                order.splice(toIdx, 0, movedId);
-                s.ui.inspectorCardOrder = order;
-            });
-            say('Inspector card order updated');
+    handle.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        handle.classList.add('is-dragging');
+        shell.classList.add('is-resizing-inspector');
+        const bodyRight = inspector.parentElement.getBoundingClientRect().right;
+        let latest = clampInspectorWidth(store.get().ui.inspectorWidth);
+
+        const onMove = ev => {
+            latest = clampInspectorWidth(bodyRight - ev.clientX);
+            applyWidth(latest);
+        };
+        const onUp = () => {
+            handle.classList.remove('is-dragging');
+            shell.classList.remove('is-resizing-inspector');
+            handle.removeEventListener('pointermove', onMove);
+            handle.removeEventListener('pointerup', onUp);
+            handle.removeEventListener('pointercancel', onUp);
+            store.update(s => { s.ui.inspectorWidth = latest; });
+        };
+
+        handle.addEventListener('pointermove', onMove);
+        handle.addEventListener('pointerup', onUp);
+        handle.addEventListener('pointercancel', onUp);
+    });
+}
+
+function wireInspectorCardReorder(host, paneId, store) {
+    const listEl = host.querySelector('[data-inspector-cards]');
+    if (!listEl) return;
+    const doc = host.ownerDocument;
+    const win = doc.defaultView;
+
+    // Keyboard Shift+Up / Shift+Down reorder with focus restoration.
+    for (const btn of listEl.querySelectorAll('[data-insp-collapse]')) {
+        btn.addEventListener('keydown', e => {
+            if (!e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+            const cid = btn.dataset.inspCollapse;
+            const dir = e.key === 'ArrowUp' ? -1 : 1;
+            const st = store.get();
+            const order = [...(st.ui.inspectorCardOrder ?? Object.keys(INSPECTOR_CARDS))];
+            const hidden = new Set(st.ui.inspectorHiddenCards ?? []);
+            const visible = order.filter(id => INSPECTOR_CARDS[id] && !hidden.has(id));
+            const vi = visible.indexOf(cid);
+            const nextVi = vi + dir;
+            if (vi < 0 || nextVi < 0 || nextVi >= visible.length) return;
+            e.preventDefault();
+            const swapWith = visible[nextVi];
+            const ai = order.indexOf(cid);
+            const bi = order.indexOf(swapWith);
+            [order[ai], order[bi]] = [order[bi], order[ai]];
+            pendingInspectorFocusByPane.set(paneId, cid);
+            store.update(s => { s.ui.inspectorCardOrder = order; });
+        });
+    }
+
+    // Smooth pointer-driven FLIP reorder (no blue insertion lines).
+    for (const card of listEl.querySelectorAll('.ag-insp-card')) {
+        const head = card.querySelector('.ag-insp-card-head');
+        if (!head) continue;
+
+        head.addEventListener('pointerdown', e => {
+            if (e.button !== 0) return;
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const cardId = card.dataset.inspCard;
+            const initialOrder = [...listEl.querySelectorAll('.ag-insp-card')].map(el => el.dataset.inspCard);
+            let dragging = false;
+            let clone = null;
+            let startRect = null;
+
+            const beginDrag = () => {
+                dragging = true;
+                startRect = card.getBoundingClientRect();
+                clone = card.cloneNode(true);
+                clone.classList.add('ag-flip-floating');
+                clone.style.left = `${startRect.left}px`;
+                clone.style.top = `${startRect.top}px`;
+                clone.style.width = `${startRect.width}px`;
+                clone.style.height = `${startRect.height}px`;
+                doc.body.append(clone);
+                card.classList.add('ag-flip-placeholder');
+                doc.body.classList.add('ag-flip-reordering');
+            };
+
+            const onMove = ev => {
+                if (!dragging) {
+                    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+                    beginDrag();
+                }
+                ev.preventDefault();
+                const dy = ev.clientY - startY;
+                clone.style.transform = `translate3d(0, ${dy}px, 0)`;
+
+                // Gentle auto-scroll near list edges.
+                const listRect = listEl.getBoundingClientRect();
+                if (ev.clientY < listRect.top + 28) listEl.scrollTop -= 8;
+                else if (ev.clientY > listRect.bottom - 28) listEl.scrollTop += 8;
+
+                const centerY = startRect.top + dy + startRect.height / 2;
+                const siblings = [...listEl.querySelectorAll('.ag-insp-card')];
+                const curIdx = siblings.indexOf(card);
+                let targetIdx = curIdx;
+
+                for (let i = 0; i < siblings.length; i++) {
+                    if (i === curIdx) continue;
+                    const rect = siblings[i].getBoundingClientRect();
+                    const mid = rect.top + rect.height / 2;
+                    if (i < curIdx && centerY < mid) {
+                        targetIdx = i;
+                        break;
+                    }
+                    if (i > curIdx && centerY > mid) {
+                        targetIdx = i;
+                    }
+                }
+
+                if (targetIdx !== curIdx) {
+                    flipAnimate(listEl, '.ag-insp-card', () => {
+                        if (targetIdx < curIdx) {
+                            listEl.insertBefore(card, siblings[targetIdx]);
+                        } else {
+                            listEl.insertBefore(card, siblings[targetIdx].nextSibling);
+                        }
+                    }, { exclude: card });
+                }
+            };
+
+            const finish = cancelled => {
+                win.removeEventListener('pointermove', onMove);
+                win.removeEventListener('pointerup', onUp);
+                win.removeEventListener('pointercancel', onCancel);
+                win.removeEventListener('keydown', onKey);
+                if (!dragging) return;
+
+                // Swallow the trailing click on the collapse button after a drag.
+                const swallowClick = ev => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                };
+                win.addEventListener('click', swallowClick, { capture: true, once: true });
+                win.setTimeout(() => win.removeEventListener('click', swallowClick, { capture: true }), 80);
+
+                clone?.remove();
+                card.classList.remove('ag-flip-placeholder');
+                doc.body.classList.remove('ag-flip-reordering');
+
+                if (cancelled) {
+                    store.update(() => {});
+                    return;
+                }
+
+                const visibleNext = [...listEl.querySelectorAll('.ag-insp-card')].map(el => el.dataset.inspCard);
+                const changed = visibleNext.some((id, idx) => id !== initialOrder[idx]);
+                if (!changed) return;
+
+                store.update(s => {
+                    const prev = [...(s.ui.inspectorCardOrder ?? Object.keys(INSPECTOR_CARDS))];
+                    const hidden = prev.filter(id => !visibleNext.includes(id));
+                    s.ui.inspectorCardOrder = [...visibleNext, ...hidden];
+                });
+                say('Inspector card order updated');
+            };
+
+            const onUp = () => finish(false);
+            const onCancel = () => finish(true);
+            const onKey = ev => {
+                if (ev.key === 'Escape' && dragging) {
+                    ev.preventDefault();
+                    finish(true);
+                }
+            };
+
+            win.addEventListener('pointermove', onMove, { passive: false });
+            win.addEventListener('pointerup', onUp);
+            win.addEventListener('pointercancel', onCancel);
+            win.addEventListener('keydown', onKey);
         });
     }
 }
@@ -1974,12 +2090,17 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     const findInput = host.querySelector('[data-find-input]');
 
     wireJumpRailAndScroll(host, paneId, session.id);
-    wireInspectorCardDrag(host, store);
+    wireInspectorResizer(host, store);
+    wireInspectorCardReorder(host, paneId, store);
 
-    // Inline click-to-rename on session title.
+    // Inline click-to-rename on session title (expands to full available width, keeps start visible).
     const beginInlineRename = () => {
         const wrap = host.querySelector(`[data-title-wrap="${CSS.escape(paneId)}"]`);
         if (!wrap || wrap.querySelector('.ag-pane-title-input')) return;
+        const paneStart = wrap.closest('.ag-pane-start');
+        wrap.classList.add('is-renaming');
+        paneStart?.classList.add('is-renaming');
+
         const input = host.ownerDocument.createElement('input');
         input.type = 'text';
         input.className = 'ag-pane-title-input';
@@ -1988,12 +2109,18 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         wrap.innerHTML = '';
         wrap.append(input);
         input.focus();
-        input.select();
+        input.setSelectionRange(0, input.value.length, 'backward');
+        input.scrollLeft = 0;
+        requestAnimationFrame(() => {
+            if (input.isConnected) input.scrollLeft = 0;
+        });
 
         let finished = false;
         const finish = save => {
             if (finished) return;
             finished = true;
+            wrap.classList.remove('is-renaming');
+            paneStart?.classList.remove('is-renaming');
             const next = input.value.trim();
             if (save && next && next !== session.title) {
                 actions.renameSession(session.id, next);
@@ -2150,26 +2277,6 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             return;
         }
 
-        const presetBtn = e.target.closest('[data-transcript-preset]');
-        if (presetBtn) {
-            const key = presetBtn.dataset.transcriptPreset;
-            const def = TRANSCRIPT_PRESETS[key];
-            if (!def) return;
-            store.update(s => {
-                const target = s.sessions.find(x => x.id === session.id);
-                if (!target) return;
-                target.transcript = {
-                    preset: key,
-                    showThinking: def.showThinking,
-                    groupTools: def.groupTools,
-                    expandDiffs: def.expandDiffs,
-                    showTurnStats: def.showTurnStats,
-                };
-            });
-            say(`Transcript view: ${def.label}`);
-            return;
-        }
-
         const moveSecBtn = e.target.closest('[data-move-section]');
         if (moveSecBtn) {
             const secId = moveSecBtn.dataset.moveSection || null;
@@ -2186,26 +2293,6 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 if (set.has(cid)) set.delete(cid);
                 else set.add(cid);
                 s.ui.inspectorCollapsedCards = [...set];
-            });
-            return;
-        }
-
-        const inspMoveBtn = e.target.closest('[data-insp-move]');
-        if (inspMoveBtn) {
-            const cid = inspMoveBtn.dataset.inspMove;
-            const dir = Number(inspMoveBtn.dataset.dir);
-            store.update(s => {
-                const order = [...(s.ui.inspectorCardOrder ?? Object.keys(INSPECTOR_CARDS))];
-                const hidden = new Set(s.ui.inspectorHiddenCards ?? []);
-                const visible = order.filter(id => !hidden.has(id));
-                const vi = visible.indexOf(cid);
-                const nextVi = vi + dir;
-                if (vi < 0 || nextVi < 0 || nextVi >= visible.length) return;
-                const swapWith = visible[nextVi];
-                const ai = order.indexOf(cid);
-                const bi = order.indexOf(swapWith);
-                [order[ai], order[bi]] = [order[bi], order[ai]];
-                s.ui.inspectorCardOrder = order;
             });
             return;
         }
@@ -2522,6 +2609,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             if (ta) {
                 ta.value = val;
                 ta.focus();
+                autoGrowComposer();
                 refreshSuggest();
             }
             return;
@@ -2536,23 +2624,11 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             if (ta) {
                 ta.value = next;
                 ta.focus();
+                autoGrowComposer();
                 refreshSuggest();
             }
         }
     });
-
-    // Transcript independent checkboxes.
-    for (const cb of host.querySelectorAll('[data-transcript-flag]')) {
-        cb.addEventListener('change', () => {
-            const flag = cb.dataset.transcriptFlag;
-            const checked = cb.checked;
-            store.update(s => {
-                const target = s.sessions.find(x => x.id === session.id);
-                if (!target) return;
-                target.transcript = { ...normalizeTranscript(target), [flag]: checked };
-            });
-        });
-    }
 
     // Inspector card visibility checkboxes.
     for (const cb of host.querySelectorAll('[data-insp-visible]')) {
@@ -2621,6 +2697,15 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
 
     const inputEl = host.querySelector('[data-composer-input]');
     const suggestHost = host.querySelector('[data-suggest-host]');
+    const autoGrowComposer = () => {
+        if (!inputEl) return;
+        inputEl.style.height = 'auto';
+        const next = Math.min(160, Math.max(36, inputEl.scrollHeight));
+        inputEl.style.height = `${next}px`;
+        inputEl.style.overflowY = inputEl.scrollHeight > 160 ? 'auto' : 'hidden';
+    };
+    autoGrowComposer();
+
     const refreshSuggest = () => {
         if (!suggestHost) return;
         const st = store.get();
@@ -2664,6 +2749,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
 
     inputEl?.addEventListener('input', () => {
         composerDrafts.set(session.id, inputEl.value);
+        autoGrowComposer();
         refreshSuggest();
     });
     inputEl?.addEventListener('keydown', e => {

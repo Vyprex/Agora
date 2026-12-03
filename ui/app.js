@@ -11,8 +11,9 @@ import { motionStore, themeStore } from './house-kit/theme.js';
 import { placeOfStep, settle, startPlaces, stepTo } from './house-kit/places.js';
 import { say, topLayer } from './house-kit/layers.js';
 import { createStore, isPrototype } from './data.js';
+import { esc, normalizeTranscript, TRANSCRIPT_PRESETS } from './format.js';
 import { renderProtoBar } from './proto/bar.js';
-import { openNewSectionDialog, openNextScreenNote, openQuickJump, openQuitDialog, openShortcutsDialog, renderShell, syncShellHeader } from './shell.js';
+import { openNewSectionDialog, openNextScreenNote, openQuickJump, openQuitDialog, openShortcutsDialog, renderShell } from './shell.js';
 import { renderSessionsScreen } from './screens/sessions.js';
 import { isInspectorOpenForPane, openSessionFind, pruneFindHighlights, startSessionRename, tickLiveCountdowns, withPreservedPopover } from './session-view.js';
 import { applyLayoutPreset, clickSessionInList, countPanes, findPaneById, listOccupiedPanes, listPanes, openSessionInLayout, removeSessionFromLayout } from './workspace.js';
@@ -71,7 +72,16 @@ const actions = {
         if (ws) {
             ws.classList.toggle('drawer-open', state.ui.drawerOpen);
             ws.classList.toggle('drawer-closed', !state.ui.drawerOpen);
-            syncShellHeader(appEl, store);
+            const zone = ws.querySelector('#ag-edge-reveal-zone');
+            const expandBtn = ws.querySelector('#btn-expand-drawer');
+            if (zone) {
+                zone.setAttribute('aria-hidden', String(state.ui.drawerOpen));
+                if (state.ui.drawerOpen) zone.classList.remove('is-near');
+            }
+            if (expandBtn) {
+                if (state.ui.drawerOpen) expandBtn.setAttribute('tabindex', '-1');
+                else expandBtn.removeAttribute('tabindex');
+            }
         } else {
             store.update(() => {});
         }
@@ -449,6 +459,92 @@ function renderPlaceholderScreen(mainEl, title, summary) {
     mainEl.querySelector('#back-to-sessions')?.addEventListener('click', () => actions.navigate('sessions'));
 }
 
+function renderSettingsScreen(mainEl, store, actions) {
+    const state = store.get();
+    const transcript = normalizeTranscript(state);
+    const presetEntries = Object.entries(TRANSCRIPT_PRESETS);
+
+    mainEl.innerHTML = `
+        <section class="ag-page ag-settings-page">
+            <div class="hk-list-top">
+                <div class="hk-list-title">
+                    <h1 class="hk-title">Settings</h1>
+                </div>
+            </div>
+
+            <div class="ag-settings-card" aria-labelledby="ag-set-transcript-title">
+                <div class="ag-settings-card-head">
+                    <h2 class="ag-settings-card-title" id="ag-set-transcript-title">Transcript view</h2>
+                    <p class="hk-note">Applies globally to every session stream across all CLIs.</p>
+                </div>
+
+                <div class="ag-settings-preset-grid" role="group" aria-label="Transcript presets">
+                    ${presetEntries.map(([key, def]) => `
+                        <button type="button" class="ag-preset-btn ${transcript.preset === key ? 'is-active' : ''}" data-global-transcript-preset="${esc(key)}">
+                            <span class="ag-preset-name">${esc(def.label)}</span>
+                            <span class="hk-note">${esc(def.desc)}</span>
+                        </button>
+                    `).join('')}
+                </div>
+
+                <div class="ag-toggle-checks ag-settings-checks">
+                    <label class="ag-check-row">
+                        <input type="checkbox" data-global-transcript-flag="showThinking" ${transcript.showThinking ? 'checked' : ''}>
+                        <span>Show thinking blocks open by default</span>
+                    </label>
+                    <label class="ag-check-row">
+                        <input type="checkbox" data-global-transcript-flag="groupTools" ${transcript.groupTools ? 'checked' : ''}>
+                        <span>Group consecutive read and search steps</span>
+                    </label>
+                    <label class="ag-check-row">
+                        <input type="checkbox" data-global-transcript-flag="expandDiffs" ${transcript.expandDiffs ? 'checked' : ''}>
+                        <span>Expand full diffs without truncation</span>
+                    </label>
+                    <label class="ag-check-row">
+                        <input type="checkbox" data-global-transcript-flag="showTurnStats" ${transcript.showTurnStats ? 'checked' : ''}>
+                        <span>Always show turn token counts and timing</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="hk-empty ag-empty-card">
+                <p>Remaining settings (themes &amp; animations, automations &amp; countdowns, notifications, health checks, status-line setup, and sync) are planned for Screen 5 of Part 1.</p>
+                <button type="button" class="hk-button primary" id="back-to-sessions">Back to Sessions</button>
+            </div>
+        </section>
+    `;
+
+    for (const btn of mainEl.querySelectorAll('[data-global-transcript-preset]')) {
+        btn.addEventListener('click', () => {
+            const key = btn.dataset.globalTranscriptPreset;
+            const def = TRANSCRIPT_PRESETS[key];
+            if (!def) return;
+            store.update(s => {
+                s.ui.transcript = {
+                    preset: key,
+                    showThinking: def.showThinking,
+                    groupTools: def.groupTools,
+                    expandDiffs: def.expandDiffs,
+                    showTurnStats: def.showTurnStats,
+                };
+            });
+            say(`Transcript view: ${def.label}`);
+        });
+    }
+
+    for (const cb of mainEl.querySelectorAll('[data-global-transcript-flag]')) {
+        cb.addEventListener('change', () => {
+            const flag = cb.dataset.globalTranscriptFlag;
+            const checked = cb.checked;
+            store.update(s => {
+                s.ui.transcript = { ...normalizeTranscript(s), [flag]: checked };
+            });
+        });
+    }
+
+    mainEl.querySelector('#back-to-sessions')?.addEventListener('click', () => actions.navigate('sessions'));
+}
+
 function render() {
     if (isPrototype) renderProtoBar(protoHost, store, actions);
     renderShell(appEl, store, actions, mainEl => {
@@ -461,7 +557,7 @@ function render() {
             } else if (route === 'statistics') {
                 renderPlaceholderScreen(mainEl, 'Statistics', 'Planned for Screen 4 of Part 1: historical usage, cache savings, per-account / per-CLI / per-PC breakdowns, and past session archive.');
             } else {
-                renderPlaceholderScreen(mainEl, 'Settings', 'Planned for Screen 5 of Part 1: themes & animations, automations & countdowns, notifications, health checks, status-line setup, and sync.');
+                renderSettingsScreen(mainEl, store, actions);
             }
         });
     });

@@ -90,21 +90,20 @@ export const TRANSCRIPT_PRESETS = {
     },
 };
 
-export function normalizeTranscript(session) {
-    if (session.transcript && typeof session.transcript === 'object') {
-        const preset = TRANSCRIPT_PRESETS[session.transcript.preset] ? session.transcript.preset : 'balanced';
+export function normalizeTranscript(source) {
+    const cfg = source?.ui?.transcript ?? source?.transcript ?? source;
+    if (cfg && typeof cfg === 'object' && ('preset' in cfg || 'showThinking' in cfg)) {
+        const preset = TRANSCRIPT_PRESETS[cfg.preset] ? cfg.preset : 'balanced';
         const base = TRANSCRIPT_PRESETS[preset];
         return {
             preset,
-            showThinking: session.transcript.showThinking ?? base.showThinking,
-            groupTools: session.transcript.groupTools ?? base.groupTools,
-            expandDiffs: session.transcript.expandDiffs ?? base.expandDiffs,
-            showTurnStats: session.transcript.showTurnStats ?? base.showTurnStats,
+            showThinking: cfg.showThinking ?? base.showThinking,
+            groupTools: cfg.groupTools ?? base.groupTools,
+            expandDiffs: cfg.expandDiffs ?? base.expandDiffs,
+            showTurnStats: cfg.showTurnStats ?? base.showTurnStats,
         };
     }
-    // Map legacy verbosity field cleanly if present.
-    const legacy = session.verbosity === 'quiet' ? 'clean' : session.verbosity === 'full' ? 'raw' : 'balanced';
-    return { preset: legacy, ...TRANSCRIPT_PRESETS[legacy] };
+    return { preset: 'balanced', ...TRANSCRIPT_PRESETS.balanced };
 }
 
 /** Computes live session figures, changed files, and context window breakdown from session data. */

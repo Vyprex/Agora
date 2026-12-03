@@ -1228,7 +1228,7 @@ function initialState() {
         { id: 'h-prices', label: 'Model price list', status: 'ok', detail: 'Updated 6 h ago (1 unpriced model)' },
     ];
 
-    // Populate shared defaults across every session (unread markers, attached folders, transcript settings).
+    // Populate shared defaults across every session (unread markers and attached folders).
     for (const s of sessions) {
         if (!Array.isArray(s.attachedFolders)) s.attachedFolders = [];
         if (typeof s.pinned !== 'boolean') s.pinned = false;
@@ -1237,15 +1237,6 @@ function initialState() {
         if (s.state === 'working' && !s.activeStepStartedAt) {
             s.activeStepStartedAt = now - 24 * 1000;
             s.activeStepLabel = 'Running step';
-        }
-        if (!s.transcript) {
-            s.transcript = {
-                preset: 'balanced',
-                showThinking: false,
-                groupTools: true,
-                expandDiffs: false,
-                showTurnStats: false,
-            };
         }
     }
 
@@ -1259,6 +1250,7 @@ function initialState() {
             drawerGrouping: 'status',   // 'status' | 'project'
             drawerDensity: 'comfortable', // 'comfortable' | 'compact'
             readingWidth: 'focused',    // 'focused' | 'wide'
+            inspectorWidth: 288,
             inspectorAutoOpenWide: false, // Owner choice: configurable, closed by default
             inspectorOpenByPane: {},
             inspectorCardOrder: ['environment', 'context', 'stats', 'files', 'tasks'],
@@ -1273,7 +1265,13 @@ function initialState() {
             maximizedPaneId: null,
             layout: { type: 'pane', id: 'pane-1', sessionId: 's-auth-refactor' },
             poppedOutIds: [],
-            defaultTranscriptPreset: 'balanced',
+            transcript: {
+                preset: 'balanced',
+                showThinking: false,
+                groupTools: true,
+                expandDiffs: false,
+                showTurnStats: false,
+            },
             sessionCliFilter: 'all',
         },
         clis,

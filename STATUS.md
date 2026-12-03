@@ -2,24 +2,17 @@
 
 ## Now
 
-**Round:** Part 1 — Screen 1 polish pass (owner reviewed `c0e1cc8` and gave 7 refinements; proposal awaiting `go`).
-**Build:** none yet (part 2); no Playwright suite yet. Prototype server running detached in tray on `http://127.0.0.1:5179/index.html` (`c0e1cc8`).
-**Done this session:** Verified Screen 1 in headless Chrome (33/33 checks, 0 errors, house `tokenAudit` 60/60, `alignAudit` 197/197), fixed popover re-render/layer-stack and `popstate` bugs plus 8 alignment offsets, committed & pushed `c0e1cc8`, started tray server on `:5179`, and collected the owner's 7 Screen 1 review items.
-**In flight:** None — clean working tree after handover commit.
-**Left on disk:** Prototype server running detached in tray on `http://127.0.0.1:5179/index.html`.
-**Exact next step:** Once the owner confirms `go` (or adjusts any of the 7 items), build all 7 Screen 1 refinements, re-verify in headless Chrome (including `tokenAudit` & `alignAudit`), commit, push, and reload `:5179`:
-1. Resizable Inspector panel (left-edge handle, `220–420px`, double-click reset to `288px`; shared default width across panes/sessions).
-2. Fix inline title rename: expand input to full available title width (not capped at 260px) and reset `scrollLeft = 0` so the start of long names stays visible.
-3. Keep session Title menu strictly session-specific; move global Transcript view presets/toggles out of session menu into global Settings (store `ui.transcript`).
-4. Remove visible `↑/↓` reorder buttons from Inspector cards (keep left drag grip + `Shift+↑/↓` keyboard reorder).
-5. Replace blue insertion lines with smooth pointer-driven FLIP reorder animations for drawer sessions/sections/projects and Inspector cards (preserving seamless drag-out from drawer to 2×2 workspace canvas).
-6. Tighten composer box to compact 1-row resting height (`rows="1"`, `min-height: 36px`, tighter wrap/footer padding) while keeping auto-grow up to `160px`.
-7. Remove Sessions drawer toggle from Top bar; put collapse button left of "Sessions" in drawer header; when collapsed, reveal an uncollapse button at the left edge middle on pointer proximity (with subtle attention dot if a session needs you; `Ctrl+B` still toggles).
+**Round:** Part 1 — Screen 1 polish pass (all 7 refinements implemented, verified, committed & pushed; awaiting owner review on `:5179`).
+**Build:** none yet (part 2); no Playwright suite yet. Prototype server running detached in tray on `http://127.0.0.1:5179/index.html`.
+**Done this session:** Implemented all 7 Screen 1 refinements (resizable Inspector `220–420px` with `288px` double-click reset; full-width inline title rename with `scrollLeft = 0`; session-specific Title menu with global Transcript view moved to Settings under `ui.transcript`; removed visible `↑/↓` Inspector card buttons while keeping drag grip + `Shift+↑/↓`; replaced blue insertion lines with pointer-driven FLIP reorder animations for drawer rows/sections/projects and Inspector cards while preserving drag-out to the 2×2 canvas; compact 1-row `36–160px` auto-growing composer; moved drawer collapse button left of "Sessions" in drawer header with left-edge middle proximity reveal button and subtle attention dot when collapsed), verified in headless Chrome (20/20 interactive checks, 0 errors, house `tokens.mjs` 60/60, `align.mjs` 197/197 Sessions & 20/20 Settings), updated `PROJECT_MANIFEST.md`, committed and pushed.
+**In flight:** None — clean working tree.
+**Left on disk:** Prototype server running detached in tray on `http://127.0.0.1:5179/index.html` (serves `ui/` directly from disk; reload to see changes).
+**Exact next step:** Owner reloads `http://127.0.0.1:5179/index.html` and reviews the 7 Screen 1 refinements. On sign-off, close Screen 1 in `STATUS.md § Done` and propose Screen 2 (Start & Switch dialogs) for `go`.
 **Not yet confirmed by the owner:**
-1. "Go" (or adjustments) on the 7 proposed Screen 1 refinements above (plus final Screen 1 sign-off after they land).
-**Waiting on the owner:** `/clear`, then `go` (with any tweaks to the 7 items).
+1. Screen 1 final sign-off after checking the 7 polish refinements on `http://127.0.0.1:5179/index.html`.
+**Waiting on the owner:** Reload `http://127.0.0.1:5179/index.html` to test the 7 refinements, then `/clear` and reply with sign-off or any tweaks.
 **Part 1 in `agy`:** Playwright reach check is provisional until Claude in `house-style` reruns it.
-**Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header.
+**Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header, Top bar drawer toggle (`After nav`), blue drop-insertion lines, visible Inspector `↑/↓` card buttons, per-session transcript controls in Title menu.
 **Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav`, `2×2 grid`, `/4` cap, no pane focus, Find in header & accounts-only tray settled):
 
 2. **Near-limit mark**: whether & when marked (Claude `allowed_warning`; `agy` fraction). (part 5)

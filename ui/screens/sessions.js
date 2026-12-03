@@ -4,7 +4,8 @@
 
 import { iconSvg } from '../house-kit/icons.js';
 import { close, say } from '../house-kit/layers.js';
-import { esc, fmtRemaining, stateTone } from '../format.js';
+import { collectNeedsAttention, esc, fmtRemaining, stateTone } from '../format.js';
+import { flipAnimate } from '../reorder.js';
 import { renderSessionView } from '../session-view.js';
 import {
     allowedSplitZones,
@@ -50,6 +51,10 @@ function clampDrawerWidth(w) {
     const n = Number(w);
     if (!Number.isFinite(n)) return DRAWER_DEFAULT_W;
     return Math.round(Math.max(DRAWER_MIN_W, Math.min(DRAWER_MAX_W, n)));
+}
+
+function sidebarToggleIcon() {
+    return `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>`;
 }
 
 function pinSvg() {
@@ -296,12 +301,28 @@ export function renderSessionsScreen(container, store, actions) {
     const slotCount = countPanes(state.ui.layout);
     const list = filteredLiveSessions(state);
     const groups = buildDrawerGroups(state, list);
+    const needsCount = collectNeedsAttention(state).length;
 
     container.innerHTML = `
         <div class="ag-sessions-workspace ${drawerOpen ? 'drawer-open' : 'drawer-closed'}" style="--ag-drawer-w: ${drawerWidth}px">
             <div class="ag-drawer-wrap">
                 ${renderDrawer(state, groups, tiledIds, poppedIds)}
                 <div class="ag-drawer-resizer" id="ag-drawer-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sessions drawer" title="Drag to resize · Double-click to reset"></div>
+            </div>
+
+            <div class="ag-edge-reveal-zone ${needsCount > 0 ? 'has-attention' : ''}" id="ag-edge-reveal-zone" aria-hidden="${drawerOpen}">
+                <span class="ag-edge-attention-peek" aria-hidden="true"></span>
+                <button
+                    type="button"
+                    class="ag-edge-reveal-btn"
+                    id="btn-expand-drawer"
+                    title="Show sessions list (Ctrl+B)"
+                    aria-label="Show sessions list"
+                    ${drawerOpen ? 'tabindex="-1"' : ''}
+                >
+                    ${sidebarToggleIcon()}
+                    <span class="ag-toggle-dot ${needsCount > 0 ? 'is-shown' : ''}" aria-hidden="true"></span>
+                </button>
             </div>
 
             <section class="ag-canvas-wrap" aria-label="Session workspace">
@@ -335,6 +356,7 @@ export function renderSessionsScreen(container, store, actions) {
 
     wireDrawerEvents(container, store, actions, groups);
     wireDrawerResizer(container, store);
+    wireEdgeDrawerReveal(container, store, actions);
     wireCanvasDropLayer(container, store, actions);
 
     const canvasEl = container.querySelector('#ag-canvas');
@@ -359,6 +381,15 @@ function renderDrawer(state, groups, tiledIds, poppedIds) {
     return `
         <aside class="ag-drawer density-${density}" aria-label="Sessions list">
             <div class="ag-drawer-head">
+                <button
+                    type="button"
+                    class="hk-icon-button small ag-drawer-collapse-btn"
+                    id="btn-collapse-drawer"
+                    title="Hide sessions list (Ctrl+B)"
+                    aria-label="Hide sessions list"
+                >
+                    ${sidebarToggleIcon()}
+                </button>
                 <div class="ag-drawer-title-pair">
                     <span class="ag-drawer-title">Sessions</span>
                     <span class="hk-list-count hk-figures">${liveTotal}</span>
@@ -391,7 +422,7 @@ function renderDrawer(state, groups, tiledIds, poppedIds) {
 
 function renderDrawerGroup(group, state, accountsById, activeCountdowns, tiledIds, poppedIds, now) {
     const dragAttrs = group.draggableGroup
-        ? `draggable="true" data-drag-group-kind="${esc(group.kind)}" data-drag-group-id="${esc(group.kind === 'section' ? group.sectionId : group.projectKey)}"`
+        ? `data-drag-group-kind="${esc(group.kind)}" data-drag-group-id="${esc(group.kind === 'section' ? group.sectionId : group.projectKey)}"`
         : '';
     const headerFocusAttr = group.kind === 'section'
         ? `data-section-header="${esc(group.sectionId)}"`
@@ -400,7 +431,7 @@ function renderDrawerGroup(group, state, accountsById, activeCountdowns, tiledId
             : `data-status-header="${esc(group.key)}"`;
 
     return `
-        <div class="ag-drawer-group" data-drawer-group="${esc(group.key)}" data-group-kind="${esc(group.kind)}">
+        <div class="ag-drawer-group" data-drawer-group="${esc(group.key)}" data-group-kind="${esc(group.kind)}" ${group.sectionId ? `data-group-id="${esc(group.sectionId)}"` : group.projectKey ? `data-group-id="${esc(group.projectKey)}"` : ''}>
             <div class="ag-drawer-group-bar ${group.warn ? 'warn' : ''}" data-group-drop-head="${esc(group.key)}" ${dragAttrs}>
                 <button type="button" class="ag-drawer-group-toggle ${group.warn ? 'warn' : ''}" data-toggle-group="${esc(group.key)}" ${headerFocusAttr} aria-expanded="${!group.collapsed}" title="${group.draggableGroup ? 'Click to collapse · Drag or Shift+↑/↓ to reorder' : 'Click to collapse or expand'}">
                     ${group.draggableGroup ? `<span class="ag-group-grip" aria-hidden="true">${iconSvg('move-handle')}</span>` : ''}
@@ -435,7 +466,6 @@ function renderDrawerRow(session, groupKey, state, accountsById, activeCountdown
     return `
         <div
             class="ag-drawer-row ${isTiled ? 'is-tiled' : ''} ${session.unread ? 'is-unread' : ''} ${session.pinned ? 'is-pinned' : ''}"
-            draggable="true"
             data-drag-session="${esc(session.id)}"
             data-open-session="${esc(session.id)}"
             data-row-group="${esc(groupKey)}"
@@ -542,6 +572,7 @@ function renderCustomizeViewPopover(state) {
 function wireDrawerEvents(container, store, actions, groups) {
     const viewPop = container.querySelector('#drawer-view-popover');
 
+    container.querySelector('#btn-collapse-drawer')?.addEventListener('click', () => actions.toggleDrawer());
     container.querySelector('#btn-new-session')?.addEventListener('click', () => actions.openNewSessionStub());
 
     container.querySelector('#drawer-cli-menu')?.addEventListener('change', e => {
@@ -632,99 +663,10 @@ function wireDrawerEvents(container, store, actions, groups) {
         });
     }
 
-    // Group header drag (reorder custom sections & project groups) + session drop onto group header
-    for (const bar of container.querySelectorAll('[data-group-drop-head]')) {
-        const groupKey = bar.dataset.groupDropHead;
-        const dragKind = bar.dataset.dragGroupKind;
-        const dragId = bar.dataset.dragGroupId;
+    // Smooth pointer-driven FLIP reorder for custom sections & project groups.
+    wireDrawerGroupReorder(container, store);
 
-        if (dragKind && dragId) {
-            bar.addEventListener('dragstart', e => {
-                startGroupDrag(dragKind, dragId);
-                e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('text/plain', `${dragKind}:${dragId}`);
-                bar.classList.add('is-dragging');
-            });
-            bar.addEventListener('dragend', () => {
-                bar.classList.remove('is-dragging');
-                endDrag(container);
-            });
-        }
-
-        bar.addEventListener('dragover', e => {
-            if (!activeDrag) return;
-            if (activeDrag.kind === 'session') {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                clearDrawerDropMarks(container);
-                bar.classList.add('is-drop-into');
-                return;
-            }
-            if (activeDrag.kind === dragKind && activeDrag.id !== dragId) {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                clearDrawerDropMarks(container);
-                const rect = bar.getBoundingClientRect();
-                const after = e.clientY > rect.top + rect.height / 2;
-                bar.classList.add(after ? 'drop-after' : 'drop-before');
-            }
-        });
-
-        bar.addEventListener('dragleave', e => {
-            if (e.relatedTarget && bar.contains(e.relatedTarget)) return;
-            bar.classList.remove('is-drop-into', 'drop-before', 'drop-after');
-        });
-
-        bar.addEventListener('drop', e => {
-            if (!activeDrag) return;
-            if (activeDrag.kind === 'session') {
-                e.preventDefault();
-                const sid = activeDrag.sessionId;
-                endDrag(container);
-                moveSessionToGroup(store, groups, sid, groupKey, null, false);
-                return;
-            }
-            if (activeDrag.kind === dragKind && activeDrag.id !== dragId) {
-                e.preventDefault();
-                const rect = bar.getBoundingClientRect();
-                const after = e.clientY > rect.top + rect.height / 2;
-                const fromId = activeDrag.id;
-                endDrag(container);
-                if (dragKind === 'section') {
-                    const next = reorderIdList(sectionOrderIds(), fromId, dragId, after);
-                    store.update(s => {
-                        const byId = new Map(s.ui.customSections.map(x => [x.id, x]));
-                        s.ui.customSections = next.map(id => byId.get(id)).filter(Boolean);
-                    });
-                } else if (dragKind === 'project') {
-                    const next = reorderIdList(projectOrderKeys(), fromId, dragId, after);
-                    store.update(s => { s.ui.projectGroupOrder = next; });
-                }
-            }
-        });
-    }
-
-    // Empty custom-section drop box
-    for (const emptyDrop of container.querySelectorAll('[data-group-empty-drop]')) {
-        const groupKey = emptyDrop.dataset.groupEmptyDrop;
-        emptyDrop.addEventListener('dragover', e => {
-            if (activeDrag?.kind !== 'session') return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-            clearDrawerDropMarks(container);
-            emptyDrop.classList.add('is-drop-into');
-        });
-        emptyDrop.addEventListener('dragleave', () => emptyDrop.classList.remove('is-drop-into'));
-        emptyDrop.addEventListener('drop', e => {
-            if (activeDrag?.kind !== 'session') return;
-            e.preventDefault();
-            const sid = activeDrag.sessionId;
-            endDrag(container);
-            moveSessionToGroup(store, groups, sid, groupKey, null, false);
-        });
-    }
-
-    // Row actions, click, keyboard Shift+Arrow reorder, drag-reorder, and right-click menu
+    // Row actions, click, keyboard Shift+Arrow reorder, pointer FLIP reorder / canvas drag, and right-click menu.
     for (const btn of container.querySelectorAll('[data-pop-row]')) {
         btn.addEventListener('click', e => {
             e.stopPropagation();
@@ -775,45 +717,547 @@ function wireDrawerEvents(container, store, actions, groups) {
                 actions.clickSession(sid);
             }
         });
+    }
 
-        row.addEventListener('dragstart', e => {
-            if (e.target.closest('input')) { e.preventDefault(); return; }
-            startSessionDrag(store.get(), sid, null, groupKey);
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData('text/plain', sid);
-            row.classList.add('is-dragging');
-        });
+    wireDrawerRowPointerDrag(container, store, actions, groups);
+}
 
-        row.addEventListener('dragend', () => {
-            row.classList.remove('is-dragging');
-            endDrag(container);
-        });
+function naturalGroupKeyForSession(session, state) {
+    if (state.ui.drawerGrouping === 'project') {
+        return `proj:${session.repoLabel || 'Other'}`;
+    }
+    if (session.state === 'waiting' || session.state === 'stopped-limit' || session.failedResume) {
+        return 'status:needs';
+    }
+    if (session.state === 'working' || session.state === 'starting') {
+        return 'status:working';
+    }
+    return 'status:ready';
+}
 
-        row.addEventListener('dragover', e => {
-            if (activeDrag?.kind !== 'session' || activeDrag.sessionId === sid) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-            clearDrawerDropMarks(container);
-            const rect = row.getBoundingClientRect();
-            const after = e.clientY > rect.top + rect.height / 2;
-            row.classList.add(after ? 'drop-after' : 'drop-before');
-        });
+function canSessionEnterGroup(session, targetGroupKey, state) {
+    if (targetGroupKey === 'pinned' || targetGroupKey.startsWith('sec:')) return true;
+    return targetGroupKey === naturalGroupKeyForSession(session, state);
+}
 
-        row.addEventListener('dragleave', e => {
-            if (e.relatedTarget && row.contains(e.relatedTarget)) return;
-            row.classList.remove('drop-before', 'drop-after');
-        });
+function wireDrawerGroupReorder(container, store) {
+    const listEl = container.querySelector('.ag-drawer-list');
+    if (!listEl) return;
 
-        row.addEventListener('drop', e => {
-            if (activeDrag?.kind !== 'session' || activeDrag.sessionId === sid) return;
-            e.preventDefault();
-            const rect = row.getBoundingClientRect();
-            const after = e.clientY > rect.top + rect.height / 2;
-            const draggedId = activeDrag.sessionId;
-            endDrag(container);
-            moveSessionToGroup(store, groups, draggedId, groupKey, sid, after);
+    for (const bar of listEl.querySelectorAll('[data-drag-group-kind]')) {
+        const dragKind = bar.dataset.dragGroupKind;
+        const groupEl = bar.closest('.ag-drawer-group');
+        if (!dragKind || !groupEl) continue;
+
+        bar.addEventListener('pointerdown', e => {
+            if (e.button !== 0 || e.target.closest('[data-delete-section]')) return;
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const selector = `.ag-drawer-group[data-group-kind="${CSS.escape(dragKind)}"]`;
+            const initialOrder = [...listEl.querySelectorAll(selector)].map(el => el.dataset.groupId);
+            let dragging = false;
+            let clone = null;
+            let startRect = null;
+
+            const beginDrag = () => {
+                dragging = true;
+                startRect = bar.getBoundingClientRect();
+                clone = bar.cloneNode(true);
+                clone.classList.add('ag-flip-floating', 'ag-flip-floating-bar');
+                clone.style.left = `${startRect.left}px`;
+                clone.style.top = `${startRect.top}px`;
+                clone.style.width = `${startRect.width}px`;
+                clone.style.height = `${startRect.height}px`;
+                document.body.append(clone);
+                groupEl.classList.add('ag-flip-placeholder');
+                document.body.classList.add('ag-flip-reordering');
+            };
+
+            const onMove = ev => {
+                if (!dragging) {
+                    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+                    beginDrag();
+                }
+                ev.preventDefault();
+                const dy = ev.clientY - startY;
+                clone.style.transform = `translate3d(0, ${dy}px, 0)`;
+
+                const listRect = listEl.getBoundingClientRect();
+                if (ev.clientY < listRect.top + 28) listEl.scrollTop -= 8;
+                else if (ev.clientY > listRect.bottom - 28) listEl.scrollTop += 8;
+
+                const centerY = startRect.top + dy + startRect.height / 2;
+                const siblings = [...listEl.querySelectorAll(selector)];
+                const curIdx = siblings.indexOf(groupEl);
+                let targetIdx = curIdx;
+
+                for (let i = 0; i < siblings.length; i++) {
+                    if (i === curIdx) continue;
+                    const rect = siblings[i].getBoundingClientRect();
+                    const mid = rect.top + rect.height / 2;
+                    if (i < curIdx && centerY < mid) {
+                        targetIdx = i;
+                        break;
+                    }
+                    if (i > curIdx && centerY > mid) {
+                        targetIdx = i;
+                    }
+                }
+
+                if (targetIdx !== curIdx) {
+                    flipAnimate(listEl, selector, () => {
+                        if (targetIdx < curIdx) {
+                            listEl.insertBefore(groupEl, siblings[targetIdx]);
+                        } else {
+                            listEl.insertBefore(groupEl, siblings[targetIdx].nextSibling);
+                        }
+                    }, { exclude: groupEl });
+                }
+            };
+
+            const finish = cancelled => {
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+                window.removeEventListener('pointercancel', onCancel);
+                window.removeEventListener('keydown', onKey);
+                if (!dragging) return;
+
+                const swallowClick = ev => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                };
+                window.addEventListener('click', swallowClick, { capture: true, once: true });
+                window.setTimeout(() => window.removeEventListener('click', swallowClick, { capture: true }), 80);
+
+                clone?.remove();
+                groupEl.classList.remove('ag-flip-placeholder');
+                document.body.classList.remove('ag-flip-reordering');
+
+                if (cancelled) {
+                    store.update(() => {});
+                    return;
+                }
+
+                const nextOrder = [...listEl.querySelectorAll(selector)].map(el => el.dataset.groupId);
+                const changed = nextOrder.some((id, idx) => id !== initialOrder[idx]);
+                if (!changed) return;
+
+                if (dragKind === 'section') {
+                    store.update(s => {
+                        const byId = new Map(s.ui.customSections.map(x => [x.id, x]));
+                        s.ui.customSections = nextOrder.map(id => byId.get(id)).filter(Boolean);
+                    });
+                } else if (dragKind === 'project') {
+                    store.update(s => { s.ui.projectGroupOrder = nextOrder; });
+                }
+            };
+
+            const onUp = () => finish(false);
+            const onCancel = () => finish(true);
+            const onKey = ev => {
+                if (ev.key === 'Escape' && dragging) {
+                    ev.preventDefault();
+                    finish(true);
+                }
+            };
+
+            window.addEventListener('pointermove', onMove, { passive: false });
+            window.addEventListener('pointerup', onUp);
+            window.addEventListener('pointercancel', onCancel);
+            window.addEventListener('keydown', onKey);
         });
     }
+}
+
+function wireDrawerRowPointerDrag(container, store, actions, groups) {
+    const listEl = container.querySelector('.ag-drawer-list');
+    const drawerEl = container.querySelector('.ag-drawer');
+    const canvasLayer = container.querySelector('#ag-canvas-drop-layer');
+    const footprint = container.querySelector('#ag-canvas-footprint');
+    const footprintLabel = container.querySelector('#ag-canvas-footprint-label');
+    if (!listEl || !drawerEl) return;
+
+    const setCanvasZone = zone => {
+        if (!canvasLayer || !footprint) return;
+        if (!zone) {
+            delete footprint.dataset.zone;
+            canvasLayer.classList.remove('has-active-zone');
+            return;
+        }
+        footprint.dataset.zone = zone;
+        canvasLayer.classList.add('has-active-zone');
+        if (footprintLabel) footprintLabel.textContent = CANVAS_ZONE_LABELS[zone] ?? 'Full screen';
+    };
+
+    const clearPaneOverlays = () => {
+        for (const ov of container.querySelectorAll('.ag-snap-overlay[data-zone]')) {
+            delete ov.dataset.zone;
+        }
+    };
+
+    for (const row of listEl.querySelectorAll('.ag-drawer-row')) {
+        const sid = row.dataset.openSession;
+        const origGroupKey = row.dataset.rowGroup;
+
+        row.addEventListener('pointerdown', e => {
+            if (e.button !== 0 || e.target.closest('button, input')) return;
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const state = store.get();
+            const session = state.sessions.find(s => s.id === sid);
+            if (!session) return;
+
+            const occupied = listOccupiedPanes(state.ui.layout);
+            const draggingSole = occupied.length === 1 && occupied[0].sessionId === sid;
+            const canvasMode = !state.ui.layout || draggingSole;
+
+            let dragging = false;
+            let overCanvas = false;
+            let clone = null;
+            let startRect = null;
+            let hoveredCollapsedGroupKey = null;
+            let hoveredPaneDrop = null; // { paneId, zone }
+            let hoveredCanvasZone = null;
+
+            const beginDrag = () => {
+                dragging = true;
+                startRect = row.getBoundingClientRect();
+                clone = row.cloneNode(true);
+                clone.classList.add('ag-flip-floating', 'ag-flip-floating-row');
+                clone.style.left = `${startRect.left}px`;
+                clone.style.top = `${startRect.top}px`;
+                clone.style.width = `${startRect.width}px`;
+                clone.style.height = `${startRect.height}px`;
+                document.body.append(clone);
+                row.classList.add('ag-flip-placeholder');
+                document.body.classList.add('ag-flip-reordering');
+            };
+
+            const enterCanvasMode = () => {
+                if (overCanvas) return;
+                overCanvas = true;
+                hoveredCollapsedGroupKey = null;
+                clearDrawerDropMarks(container);
+                clone.classList.add('ag-flip-floating-chip');
+                document.body.classList.add('ag-dragging-session');
+                document.body.classList.toggle('ag-dragging-canvas-mode', canvasMode);
+            };
+
+            const leaveCanvasMode = () => {
+                if (!overCanvas) return;
+                overCanvas = false;
+                hoveredCanvasZone = null;
+                hoveredPaneDrop = null;
+                setCanvasZone(null);
+                clearPaneOverlays();
+                clone.classList.remove('ag-flip-floating-chip');
+                document.body.classList.remove('ag-dragging-session', 'ag-dragging-canvas-mode');
+            };
+
+            const updateDrawerFlip = ev => {
+                const listRect = listEl.getBoundingClientRect();
+                if (ev.clientY < listRect.top + 28) listEl.scrollTop -= 8;
+                else if (ev.clientY > listRect.bottom - 28) listEl.scrollTop += 8;
+
+                clearDrawerDropMarks(container);
+                hoveredCollapsedGroupKey = null;
+
+                const st = store.get();
+                const allGroups = [...listEl.querySelectorAll('.ag-drawer-group')];
+                let targetGroupEl = null;
+
+                for (const gEl of allGroups) {
+                    const gRect = gEl.getBoundingClientRect();
+                    if (ev.clientY >= gRect.top - 6 && ev.clientY <= gRect.bottom + 6) {
+                        targetGroupEl = gEl;
+                        break;
+                    }
+                }
+                if (!targetGroupEl) return;
+
+                const targetGroupKey = targetGroupEl.dataset.drawerGroup;
+                if (!canSessionEnterGroup(session, targetGroupKey, st)) return;
+
+                const toggleBtn = targetGroupEl.querySelector('[data-toggle-group]');
+                const isCollapsed = toggleBtn?.getAttribute('aria-expanded') === 'false';
+                const emptyBox = targetGroupEl.querySelector('[data-group-empty-drop]');
+
+                if (isCollapsed) {
+                    hoveredCollapsedGroupKey = targetGroupKey;
+                    targetGroupEl.querySelector('[data-group-drop-head]')?.classList.add('is-drop-into');
+                    return;
+                }
+
+                if (emptyBox && !targetGroupEl.contains(row)) {
+                    flipAnimate(listEl, '.ag-drawer-row, .ag-drawer-group', () => {
+                        emptyBox.style.display = 'none';
+                        targetGroupEl.append(row);
+                        row.dataset.rowGroup = targetGroupKey;
+                    }, { exclude: row });
+                    return;
+                }
+
+                const centerY = startRect.top + (ev.clientY - startY) + startRect.height / 2;
+                const rowsInGroup = [...targetGroupEl.querySelectorAll('.ag-drawer-row')];
+                const alreadyInGroup = rowsInGroup.includes(row);
+
+                if (!alreadyInGroup) {
+                    let insertBeforeEl = null;
+                    for (const sib of rowsInGroup) {
+                        const rect = sib.getBoundingClientRect();
+                        if (centerY < rect.top + rect.height / 2) {
+                            insertBeforeEl = sib;
+                            break;
+                        }
+                    }
+                    flipAnimate(listEl, '.ag-drawer-row, .ag-drawer-group', () => {
+                        if (insertBeforeEl) targetGroupEl.insertBefore(row, insertBeforeEl);
+                        else targetGroupEl.append(row);
+                        row.dataset.rowGroup = targetGroupKey;
+                    }, { exclude: row });
+                    return;
+                }
+
+                const curIdx = rowsInGroup.indexOf(row);
+                let targetIdx = curIdx;
+                for (let i = 0; i < rowsInGroup.length; i++) {
+                    if (i === curIdx) continue;
+                    const rect = rowsInGroup[i].getBoundingClientRect();
+                    const mid = rect.top + rect.height / 2;
+                    if (i < curIdx && centerY < mid) {
+                        targetIdx = i;
+                        break;
+                    }
+                    if (i > curIdx && centerY > mid) {
+                        targetIdx = i;
+                    }
+                }
+
+                if (targetIdx !== curIdx) {
+                    flipAnimate(listEl, '.ag-drawer-row', () => {
+                        if (targetIdx < curIdx) {
+                            targetGroupEl.insertBefore(row, rowsInGroup[targetIdx]);
+                        } else {
+                            targetGroupEl.insertBefore(row, rowsInGroup[targetIdx].nextSibling);
+                        }
+                    }, { exclude: row });
+                }
+            };
+
+            const updateCanvasHit = ev => {
+                if (canvasMode) {
+                    if (!canvasLayer) return;
+                    const rect = canvasLayer.getBoundingClientRect();
+                    if (ev.clientX >= rect.left && ev.clientX <= rect.right && ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+                        const zone = canvasZoneForPoint(rect, ev.clientX, ev.clientY);
+                        hoveredCanvasZone = zone;
+                        setCanvasZone(zone);
+                    } else {
+                        hoveredCanvasZone = null;
+                        setCanvasZone(null);
+                    }
+                    return;
+                }
+
+                clearPaneOverlays();
+                hoveredPaneDrop = null;
+                const st = store.get();
+                const isMax = Boolean(st.ui.maximizedPaneId);
+                const isAlreadyTiled = Boolean(findPaneBySession(st.ui.layout, sid));
+
+                for (const paneEl of container.querySelectorAll('.ag-pane')) {
+                    const rect = paneEl.getBoundingClientRect();
+                    if (ev.clientX < rect.left || ev.clientX > rect.right || ev.clientY < rect.top || ev.clientY > rect.bottom) continue;
+                    const paneId = paneEl.dataset.paneId;
+                    const isEmptySlot = paneEl.classList.contains('ag-empty-slot');
+                    const allowed = isMax ? [] : allowedSplitZones(st.ui.layout, paneId);
+                    const zone = snapZoneForPoint(rect, ev.clientX, ev.clientY, allowed);
+                    const overlay = paneEl.querySelector('.ag-snap-overlay');
+                    if (overlay) {
+                        overlay.dataset.zone = zone;
+                        const labelEl = overlay.querySelector('.ag-snap-label');
+                        if (labelEl) {
+                            const labels = {
+                                left: 'Snap left',
+                                right: 'Snap right',
+                                top: 'Snap top',
+                                bottom: 'Snap bottom',
+                                center: isEmptySlot ? 'Fill empty area' : 'Replace pane',
+                            };
+                            if (zone === 'center' && isAlreadyTiled && !isEmptySlot) labelEl.textContent = 'Swap panes';
+                            else if (zone === 'center' && isAlreadyTiled && isEmptySlot) labelEl.textContent = 'Move here';
+                            else labelEl.textContent = labels[zone];
+                        }
+                    }
+                    hoveredPaneDrop = { paneId, zone };
+                    break;
+                }
+            };
+
+            const onMove = ev => {
+                if (!dragging) {
+                    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+                    beginDrag();
+                }
+                ev.preventDefault();
+                const dx = ev.clientX - startX;
+                const dy = ev.clientY - startY;
+                const drawerRect = drawerEl.getBoundingClientRect();
+                const isOverCanvas = ev.clientX > drawerRect.right + 12;
+
+                if (isOverCanvas) {
+                    enterCanvasMode();
+                    clone.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+                    updateCanvasHit(ev);
+                } else {
+                    leaveCanvasMode();
+                    clone.style.transform = `translate3d(${Math.max(-10, Math.min(18, dx))}px, ${dy}px, 0)`;
+                    updateDrawerFlip(ev);
+                }
+            };
+
+            const finish = cancelled => {
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+                window.removeEventListener('pointercancel', onCancel);
+                window.removeEventListener('keydown', onKey);
+                if (!dragging) return;
+
+                const swallowClick = ev => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                };
+                window.addEventListener('click', swallowClick, { capture: true, once: true });
+                window.setTimeout(() => window.removeEventListener('click', swallowClick, { capture: true }), 80);
+
+                const droppedOnCanvas = overCanvas;
+                const finalCanvasZone = hoveredCanvasZone;
+                const finalPaneDrop = hoveredPaneDrop;
+                const finalCollapsedGroupKey = hoveredCollapsedGroupKey;
+
+                leaveCanvasMode();
+                clearDrawerDropMarks(container);
+                clone?.remove();
+                row.classList.remove('ag-flip-placeholder');
+                document.body.classList.remove('ag-flip-reordering');
+
+                if (cancelled) {
+                    store.update(() => {});
+                    return;
+                }
+
+                if (droppedOnCanvas && canvasMode && finalCanvasZone) {
+                    if (store.get().ui.poppedOutIds.includes(sid)) {
+                        actions.dockBackSession(sid);
+                    }
+                    store.update(s => {
+                        s.ui.maximizedPaneId = null;
+                        const res = placeSessionInCanvasZone(sid, finalCanvasZone);
+                        s.ui.layout = res.layout;
+                        const sess = s.sessions.find(x => x.id === sid);
+                        if (sess) sess.unread = false;
+                        actions.notePaneInteraction(res.paneId);
+                    });
+                    return;
+                }
+
+                if (droppedOnCanvas && !canvasMode && finalPaneDrop) {
+                    if (store.get().ui.poppedOutIds.includes(sid)) {
+                        actions.dockBackSession(sid);
+                    }
+                    let capped = false;
+                    store.update(s => {
+                        s.ui.maximizedPaneId = null;
+                        const res = dropSessionOnPane(s.ui.layout, finalPaneDrop.paneId, sid, finalPaneDrop.zone);
+                        s.ui.layout = res.layout;
+                        const sess = s.sessions.find(x => x.id === sid);
+                        if (sess) sess.unread = false;
+                        actions.notePaneInteraction(res.paneId);
+                        capped = res.capped;
+                    });
+                    if (capped) {
+                        say('Corners cannot split further (2×2 max) — replaced this area instead');
+                    }
+                    return;
+                }
+
+                if (droppedOnCanvas) {
+                    // Released outside canvas drop zones: restore cleanly.
+                    store.update(() => {});
+                    return;
+                }
+
+                if (finalCollapsedGroupKey) {
+                    moveSessionToGroup(store, groups, sid, finalCollapsedGroupKey, null, false);
+                    return;
+                }
+
+                const finalGroupEl = row.closest('.ag-drawer-group');
+                const finalGroupKey = finalGroupEl?.dataset.drawerGroup || origGroupKey;
+                const orderedIds = finalGroupEl
+                    ? [...finalGroupEl.querySelectorAll('.ag-drawer-row')].map(el => el.dataset.openSession)
+                    : [];
+
+                store.update(s => {
+                    const sess = s.sessions.find(x => x.id === sid);
+                    if (!sess) return;
+                    if (finalGroupKey === 'pinned') {
+                        sess.pinned = true;
+                    } else if (finalGroupKey.startsWith('sec:')) {
+                        sess.pinned = false;
+                        sess.sectionId = finalGroupKey.slice(4);
+                        const sec = s.ui.customSections?.find(x => x.id === sess.sectionId);
+                        if (sec) sec.collapsed = false;
+                    } else {
+                        sess.pinned = false;
+                        sess.sectionId = null;
+                    }
+                    if (!s.ui.sessionOrderByGroup) s.ui.sessionOrderByGroup = {};
+                    if (orderedIds.length) {
+                        s.ui.sessionOrderByGroup[finalGroupKey] = orderedIds;
+                    }
+                });
+            };
+
+            const onUp = () => finish(false);
+            const onCancel = () => finish(true);
+            const onKey = ev => {
+                if (ev.key === 'Escape' && dragging) {
+                    ev.preventDefault();
+                    finish(true);
+                }
+            };
+
+            window.addEventListener('pointermove', onMove, { passive: false });
+            window.addEventListener('pointerup', onUp);
+            window.addEventListener('pointercancel', onCancel);
+            window.addEventListener('keydown', onKey);
+        });
+    }
+}
+
+function wireEdgeDrawerReveal(container, store, actions) {
+    const ws = container.querySelector('.ag-sessions-workspace');
+    const zone = container.querySelector('#ag-edge-reveal-zone');
+    const btn = container.querySelector('#btn-expand-drawer');
+    if (!ws || !zone || !btn) return;
+
+    btn.addEventListener('click', () => actions.toggleDrawer());
+
+    const PROXIMITY_PX = 56;
+    ws.addEventListener('pointermove', ev => {
+        if (store.get().ui.drawerOpen) {
+            zone.classList.remove('is-near');
+            return;
+        }
+        const rect = ws.getBoundingClientRect();
+        const nearLeft = (ev.clientX - rect.left) <= PROXIMITY_PX;
+        zone.classList.toggle('is-near', nearLeft);
+    }, { passive: true });
+
+    ws.addEventListener('pointerleave', () => {
+        zone.classList.remove('is-near');
+    });
 }
 
 function moveSessionToGroup(store, groups, sessionId, targetGroupKey, targetSessionId, placeAfter) {
@@ -858,7 +1302,11 @@ function startDrawerInlineRename(container, sessionId, store, actions) {
     input.setAttribute('aria-label', 'Rename session');
     titleEl.replaceWith(input);
     input.focus();
-    input.select();
+    input.setSelectionRange(0, input.value.length, 'backward');
+    input.scrollLeft = 0;
+    requestAnimationFrame(() => {
+        if (input.isConnected) input.scrollLeft = 0;
+    });
 
     let finished = false;
     const finish = save => {

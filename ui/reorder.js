@@ -1,0 +1,62 @@
+// Shared FLIP animation helper for pointer-driven reorder lists (drawer rows/groups and
+// Session Inspector cards). Respects the house reduced-motion preference automatically.
+
+function reducedMotion() {
+    if (document.documentElement.dataset.motion === 'reduced') return true;
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+}
+
+/**
+ * Animates elements matching `selector` inside `container` smoothly from their old positions
+ * to their new positions after `mutateDom()` rearranges them in the DOM.
+ */
+export function flipAnimate(container, selector, mutateDom, { exclude = null, durationMs = 170 } = {}) {
+    if (!container) {
+        mutateDom();
+        return;
+    }
+
+    const items = [...container.querySelectorAll(selector)].filter(el => el !== exclude);
+    const firstTop = new Map();
+    for (const el of items) {
+        firstTop.set(el, el.getBoundingClientRect().top);
+    }
+
+    mutateDom();
+
+    if (reducedMotion()) return;
+
+    const moved = [];
+    for (const el of items) {
+        if (!el.isConnected) continue;
+        const oldTop = firstTop.get(el);
+        if (oldTop === undefined) continue;
+        const newTop = el.getBoundingClientRect().top;
+        const dy = oldTop - newTop;
+        if (Math.abs(dy) > 0.5) {
+            moved.push({ el, dy });
+        }
+    }
+
+    if (!moved.length) return;
+
+    for (const { el, dy } of moved) {
+        el.style.transition = 'none';
+        el.style.transform = `translate3d(0, ${dy.toFixed(2)}px, 0)`;
+    }
+
+    // Force layout once so the inverted transforms take effect before animating back to 0.
+    void container.offsetHeight;
+
+    for (const { el } of moved) {
+        el.style.transition = `transform ${durationMs}ms cubic-bezier(0.2, 0.8, 0.2, 1)`;
+        el.style.transform = '';
+    }
+
+    window.setTimeout(() => {
+        for (const { el } of moved) {
+            if (!el.isConnected) continue;
+            el.style.transition = '';
+        }
+    }, durationMs + 40);
+}
