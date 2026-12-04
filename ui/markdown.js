@@ -96,7 +96,7 @@ function renderCodeBlock(lang, code) {
             <div class="ag-md-code-head">
                 <span class="ag-md-code-lang ag-mono">${esc(label)}</span>
                 <div class="ag-md-code-actions">
-                    <button type="button" class="ag-micro-pill" data-code-wrap title="Toggle line wrap">Wrap</button>
+                    <button type="button" class="ag-micro-pill" data-code-wrap aria-pressed="false" title="Toggle line wrap">Wrap</button>
                     <button type="button" class="ag-micro-pill" data-copy-text="${rawAttr}" title="Copy code">
                         ${iconSvg('content')}
                         <span>Copy</span>

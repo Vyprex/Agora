@@ -2,20 +2,17 @@
 
 ## Now
 
-**Round:** Part 1 — Screen 1 (Commit 1 of 2-commit audit cleanup landed; Commit 2 next, then bigger Screen 1 item).
-**Build:** none yet (part 2); prototype on `http://127.0.0.1:5179/index.html`, checks green (`tokens` 60/60, `align` 204/204).
-**Done this session:** Implemented and verified Commit 1 (core bugs, Screen 1 spec gaps, and prototype data/scenario alignment across 12 UI modules), pushed to `main`.
-**Commit 2 (House-kit alignment, layout & a11y — build next):**
-- `ui/shell.js` (`chooseFrom` in `mountShell`, `tabindex="-1"`, `.hk-in-layer`);
-- `ui/screens/sessions.js` (drawer `keydown` skips inner buttons, context menu on `layers.js`, collapsed drawer `inert`+focus, keyboard resizers, Delete section undo toast, `<hk-segmented>` in Customize);
-- `ui/session-view.js` (keyboard inspector resizer, drop `class="hk-switch"`, `.hk-menu-item`, End session confirm dialog, clamp Effort flyout, Wrap `aria-pressed`, diff unfold `.is-jump-target`);
-- `ui/proto/bar.js` (move `.ag-proto-pill` off Send);
-- `ui/agora.css` (`:focus-within`, resizer focus, narrow header/notice wrap, Find/`.ag-diff-ln` contrast, replace `#a78bfa`, drop `.hk-*` restyling & `.hk-scroll` misuse, dead CSS, jump-diff & wrap-active).
-**In flight:** None (clean working tree after Commit 1 push). **Left on disk:** detached prototype server on `http://127.0.0.1:5179/index.html`.
-**Exact next step:** Implement Commit 2 (read files targeted by edit, not all at once to keep context lean), verify (`tokens.mjs`, `align.mjs`, headless Chrome interactive check on Commit 1 + Commit 2), commit & push, then hand over numbered test steps to the owner.
+**Round:** Part 1 — Screen 1 (audit cleanup Commits 1 & 2 landed; awaiting owner browser check & bigger Screen 1 item).
+**Build:** none yet (part 2); prototype on `http://127.0.0.1:5179/index.html`, checks green (`tokens` 60/60, `align` 204/204, headless Chrome interactive suite 0 errors, `node --check` 6/6 OK).
+**Done this session:** Finished Commit 2 (house-kit alignment, layout & accessibility):
+- `ui/agora.css`: bumped `--ag-proto-h` to `48px` and dropped `.hk-segmented` restyling (prototype bar & Customize view); moved `.ag-proto-pill` off Send to top-center in the 60 px top bar; moved `.ag-context-menu` & `.ag-model-popover` layout onto the layer itself without fighting `<hk-popover>` chrome; trimmed `.ag-pop-menu-item` so `.hk-menu-item` owns native metrics; set `40px` Quick Jump row height inside `hk-list hk-in-layer`; revealed hover actions on `:focus-within`; added visible focus bars on drawer/splitter/inspector resizers; improved narrow-pane header truncation, notice wrapping, and multi-task background pill wrapping; raised Find & `.ag-diff-ln` contrast; replaced hardcoded `#a78bfa` with token `color-mix`; added `.ag-diff-card.is-jump-target` and `.ag-micro-pill.is-active`; removed dead CSS.
+- Verified Commit 1 + Commit 2 live in headless Chrome at `1440×900` and `1024×768` (2×2 split), plus `tokens.mjs` (60/60) and `align.mjs` (204/204).
+**In flight:** None (clean working tree).
+**Left on disk:** detached prototype server on `http://127.0.0.1:5179/index.html`.
+**Exact next step:** Owner tests Screen 1 audit cleanup (Commit 1 + Commit 2) in the desktop browser and shares their bigger Screen 1 item (or Screen 1 sign-off).
 **Not yet confirmed by the owner:**
 1. Screen 1 audit cleanup (Commit 1 + Commit 2) in browser; then bigger Screen 1 item & sign-off.
-**Waiting on the owner:** `/clear`, then `go` (context passed 150k — handed over per rule 11 after Commit 1).
+**Waiting on the owner:** Browser test feedback on Screen 1 cleanup + bigger Screen 1 item (context passed 150k — `/clear` before next step per rule 11).
 **Part 1 in `agy`:** Playwright reach check is provisional until Claude in `house-style` reruns it.
 **Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header, Top bar drawer toggle (`After nav`), blue drop-insertion lines, visible Inspector `↑/↓` card buttons, per-session transcript controls in Title menu.
 **Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav`, `2×2 grid`, `/4` cap, no pane focus, Find in header & accounts-only tray settled):

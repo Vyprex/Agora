@@ -13,7 +13,7 @@ export function renderProtoBar(host, store, actions) {
 
     if (collapsed) {
         host.innerHTML = `
-            <button type="button" class="ag-proto-pill" id="proto-expand-btn" data-proto title="Show prototype controls">
+            <button type="button" class="ag-proto-pill" id="proto-expand-btn" data-proto title="Show prototype controls" aria-label="Show prototype controls">
                 <span class="ag-tray-dot ${hasAttention ? 'warn' : ''}" aria-hidden="true"></span>
                 <span>Prototype</span>
             </button>

@@ -3,10 +3,10 @@
 // popover, unread dots) + strict 2x2 (/4) snapped tiling canvas.
 
 import { iconSvg } from '../house-kit/icons.js';
-import { close, say } from '../house-kit/layers.js';
+import { close, isOpen, say } from '../house-kit/layers.js';
 import { collectNeedsAttention, esc, fmtRemaining, isLiveSession, stateTone } from '../format.js';
 import { findPointerReorderTarget, flipAnimate, getLayoutVerticalBounds, isReducedMotion } from '../reorder.js';
-import { capturePaneState, renderSessionView, restorePaneFocus } from '../session-view.js';
+import { capturePaneState, confirmEndSession, renderSessionView, restorePaneFocus } from '../session-view.js';
 import {
     allowedSplitZones,
     canvasZoneForPoint,
@@ -32,8 +32,6 @@ const DRAWER_DEFAULT_W = 276;
 let activeDrag = null; // { kind: 'session' | 'section' | 'project', ... }
 let savedDrawerScrollTop = 0;
 let pendingFocusSelector = null;
-let openContextMenuEl = null;
-let cleanupContextMenuListeners = null;
 const activeInteractionCleanups = new Set();
 
 function cancelActiveInteractions() {
@@ -99,14 +97,9 @@ function endDrag(root = document) {
 
 window.addEventListener('dragend', () => endDrag(document));
 
-function closeRowContextMenu() {
-    if (cleanupContextMenuListeners) {
-        cleanupContextMenuListeners();
-        cleanupContextMenuListeners = null;
-    }
-    if (openContextMenuEl) {
-        openContextMenuEl.remove();
-        openContextMenuEl = null;
+function closeOpenContainerLayers(container) {
+    for (const layer of container.querySelectorAll('hk-popover, hk-menu')) {
+        if (isOpen(layer)) close(layer, 'done');
     }
 }
 
@@ -279,7 +272,7 @@ function buildDrawerGroups(state, list) {
 
 export function renderSessionsScreen(container, store, actions) {
     cancelActiveInteractions();
-    closeRowContextMenu();
+    closeOpenContainerLayers(container);
     const prevDrawerList = container.querySelector('.ag-drawer-list');
     if (prevDrawerList) savedDrawerScrollTop = prevDrawerList.scrollTop;
     const savedPaneFocus = capturePaneState(container);
@@ -318,9 +311,20 @@ export function renderSessionsScreen(container, store, actions) {
 
     container.innerHTML = `
         <div class="ag-sessions-workspace ${drawerOpen ? 'drawer-open' : 'drawer-closed'}" style="--ag-drawer-w: ${drawerWidth}px">
-            <div class="ag-drawer-wrap">
+            <div class="ag-drawer-wrap" ${drawerOpen ? '' : 'inert'}>
                 ${renderDrawer(state, groups, tiledIds, poppedIds)}
-                <div class="ag-drawer-resizer" id="ag-drawer-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sessions drawer" title="Drag to resize · Double-click to reset"></div>
+                <div
+                    class="ag-drawer-resizer"
+                    id="ag-drawer-resizer"
+                    role="separator"
+                    tabindex="0"
+                    aria-orientation="vertical"
+                    aria-label="Resize sessions drawer"
+                    aria-valuemin="${DRAWER_MIN_W}"
+                    aria-valuemax="${DRAWER_MAX_W}"
+                    aria-valuenow="${drawerWidth}"
+                    title="Drag or use arrow keys to resize · Double-click or Enter to reset"
+                ></div>
             </div>
 
             <div class="ag-edge-reveal-zone ${needsCount > 0 ? 'has-attention' : ''}" id="ag-edge-reveal-zone" aria-hidden="${drawerOpen}">
@@ -362,6 +366,8 @@ export function renderSessionsScreen(container, store, actions) {
         <hk-popover id="drawer-view-popover" class="hk-popover ag-view-popover" label="Customize view">
             ${renderCustomizeViewPopover(state)}
         </hk-popover>
+
+        <hk-popover id="ag-drawer-context-menu" class="hk-popover ag-context-menu" role="menu" label="Session actions"></hk-popover>
     `;
 
     const nextDrawerList = container.querySelector('.ag-drawer-list');
@@ -422,7 +428,7 @@ function renderDrawer(state, groups, tiledIds, poppedIds) {
                 </div>
             </div>
 
-            <div class="ag-drawer-list hk-scroll">
+            <div class="ag-drawer-list">
                 ${groups.map(group => renderDrawerGroup(group, state, accountsById, activeCountdowns, tiledIds, poppedIds, now)).join('')}
 
                 ${!hasAnyRows ? `
@@ -518,26 +524,26 @@ function renderCustomizeViewPopover(state) {
     return `
         <div class="ag-pop-section">
             <div class="ag-pop-label">Group sessions by</div>
-            <div class="hk-segmented ag-seg-full" role="radiogroup" aria-label="Group sessions by">
-                <button type="button" role="radio" aria-checked="${grouping === 'status'}" data-set-grouping="status">By status</button>
-                <button type="button" role="radio" aria-checked="${grouping === 'project'}" data-set-grouping="project">By project</button>
-            </div>
+            <hk-segmented class="hk-segmented ag-seg-full" id="view-grouping-seg" value="${esc(grouping)}" aria-label="Group sessions by">
+                <button type="button" data-value="status">By status</button>
+                <button type="button" data-value="project">By project</button>
+            </hk-segmented>
         </div>
 
         <div class="ag-pop-section">
             <div class="ag-pop-label">List density</div>
-            <div class="hk-segmented ag-seg-full" role="radiogroup" aria-label="List density">
-                <button type="button" role="radio" aria-checked="${density === 'comfortable'}" data-set-density="comfortable">Comfortable</button>
-                <button type="button" role="radio" aria-checked="${density === 'compact'}" data-set-density="compact">Compact</button>
-            </div>
+            <hk-segmented class="hk-segmented ag-seg-full" id="view-density-seg" value="${esc(density)}" aria-label="List density">
+                <button type="button" data-value="comfortable">Comfortable</button>
+                <button type="button" data-value="compact">Compact</button>
+            </hk-segmented>
         </div>
 
         <div class="ag-pop-section">
             <div class="ag-pop-label">Reading width</div>
-            <div class="hk-segmented ag-seg-full" role="radiogroup" aria-label="Reading width">
-                <button type="button" role="radio" aria-checked="${width === 'focused'}" data-set-reading-width="focused">Focused</button>
-                <button type="button" role="radio" aria-checked="${width === 'wide'}" data-set-reading-width="wide">Wide</button>
-            </div>
+            <hk-segmented class="hk-segmented ag-seg-full" id="view-width-seg" value="${esc(width)}" aria-label="Reading width">
+                <button type="button" data-value="focused">Focused</button>
+                <button type="button" data-value="wide">Wide</button>
+            </hk-segmented>
         </div>
 
         <hr class="ag-pop-sep">
@@ -571,11 +577,11 @@ function renderCustomizeViewPopover(state) {
         <hr class="ag-pop-sep">
 
         <div class="ag-pop-menu-list">
-            <button type="button" class="ag-pop-menu-item" data-view-act="new-section">
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-view-act="new-section">
                 ${iconSvg('add')}
                 <span>New custom section…</span>
             </button>
-            <button type="button" class="ag-pop-menu-item" data-view-act="shortcuts">
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-view-act="shortcuts">
                 ${iconSvg('info')}
                 <span>Keyboard shortcuts</span>
                 <kbd class="ag-kbd ag-push-end">?</kbd>
@@ -595,24 +601,18 @@ function wireDrawerEvents(container, store, actions, groups) {
     });
 
     // Customize view popover controls
-    for (const btn of container.querySelectorAll('[data-set-grouping]')) {
-        btn.addEventListener('click', () => {
-            const val = btn.dataset.setGrouping;
-            store.update(s => { s.ui.drawerGrouping = val; });
-        });
-    }
-    for (const btn of container.querySelectorAll('[data-set-density]')) {
-        btn.addEventListener('click', () => {
-            const val = btn.dataset.setDensity;
-            store.update(s => { s.ui.drawerDensity = val; });
-        });
-    }
-    for (const btn of container.querySelectorAll('[data-set-reading-width]')) {
-        btn.addEventListener('click', () => {
-            const val = btn.dataset.setReadingWidth;
-            store.update(s => { s.ui.readingWidth = val; });
-        });
-    }
+    container.querySelector('#view-grouping-seg')?.addEventListener('change', e => {
+        const val = e.detail.value;
+        store.update(s => { s.ui.drawerGrouping = val; });
+    });
+    container.querySelector('#view-density-seg')?.addEventListener('change', e => {
+        const val = e.detail.value;
+        store.update(s => { s.ui.drawerDensity = val; });
+    });
+    container.querySelector('#view-width-seg')?.addEventListener('change', e => {
+        const val = e.detail.value;
+        store.update(s => { s.ui.readingWidth = val; });
+    });
     for (const btn of container.querySelectorAll('[data-layout-preset]')) {
         btn.addEventListener('click', () => {
             if (viewPop) close(viewPop);
@@ -692,8 +692,7 @@ function wireDrawerEvents(container, store, actions, groups) {
     for (const btn of container.querySelectorAll('[data-row-menu]')) {
         btn.addEventListener('click', e => {
             e.stopPropagation();
-            const rect = btn.getBoundingClientRect();
-            openRowContextMenu(btn.dataset.rowMenu, rect.right, rect.bottom + 4, container, store, actions);
+            openRowContextMenu(btn.dataset.rowMenu, { anchor: btn, align: 'end' }, btn, container, store, actions);
         });
     }
 
@@ -709,12 +708,26 @@ function wireDrawerEvents(container, store, actions, groups) {
         });
 
         row.addEventListener('contextmenu', e => {
+            if (e.shiftKey) return;
             e.preventDefault();
-            openRowContextMenu(sid, e.clientX, e.clientY, container, store, actions);
+            openRowContextMenu(sid, { point: { x: e.clientX, y: e.clientY }, row }, row, container, store, actions);
         });
 
         row.addEventListener('keydown', e => {
-            if (e.target.closest('input')) return;
+            if (e.target.closest('input, button')) return;
+            if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+                e.preventDefault();
+                const rect = row.getBoundingClientRect();
+                openRowContextMenu(
+                    sid,
+                    { point: { x: rect.left + Math.min(24, rect.width / 2), y: rect.top + rect.height / 2 }, row },
+                    row,
+                    container,
+                    store,
+                    actions
+                );
+                return;
+            }
             if (e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
                 const ids = groupSessionsByKey.get(groupKey) ?? [];
                 const next = shiftIdInList(ids, sid, e.key === 'ArrowUp' ? -1 : 1);
@@ -1359,8 +1372,11 @@ function startDrawerInlineRename(container, sessionId, store, actions) {
     input.addEventListener('blur', () => finish(true));
 }
 
-function openRowContextMenu(sessionId, clientX, clientY, container, store, actions) {
-    closeRowContextMenu();
+function openRowContextMenu(sessionId, where, opener, container, store, actions) {
+    const menu = container.querySelector('#ag-drawer-context-menu');
+    if (!menu) return;
+    if (isOpen(menu)) close(menu, 'cancel');
+
     const state = store.get();
     const session = state.sessions.find(s => s.id === sessionId);
     if (!session) return;
@@ -1370,28 +1386,23 @@ function openRowContextMenu(sessionId, clientX, clientY, container, store, actio
     const isPopped = state.ui.poppedOutIds.includes(sessionId);
     const sections = Array.isArray(state.ui.customSections) ? state.ui.customSections : [];
 
-    const menu = document.createElement('div');
-    menu.className = 'ag-context-menu';
-    menu.id = 'ag-drawer-context-menu';
-    menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', `Actions for ${session.title}`);
-
     menu.innerHTML = `
-        <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="toggle-open">
+        <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-ctx="toggle-open">
             ${iconSvg(isTiled ? 'close' : 'opens-screen')}
             <span>${isPopped ? 'Focus pop-out window' : isTiled ? 'Hide from workspace' : 'Open in workspace'}</span>
         </button>
-        <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="rename">
+        <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-ctx="rename">
             ${iconSvg('edit')}
             <span>Rename</span>
             <kbd class="ag-kbd ag-push-end">R</kbd>
         </button>
-        <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="pin">
+        <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-ctx="pin">
             ${pinSvg()}
             <span>${session.pinned ? 'Unpin' : 'Pin to top'}</span>
             <kbd class="ag-kbd ag-push-end">P</kbd>
         </button>
-        <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="unread">
+        <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-ctx="unread">
             ${iconSvg('messages')}
             <span>${session.unread ? 'Mark as read' : 'Mark as unread'}</span>
             <kbd class="ag-kbd ag-push-end">U</kbd>
@@ -1412,12 +1423,12 @@ function openRowContextMenu(sessionId, clientX, clientY, container, store, actio
 
         <hr class="ag-pop-sep">
 
-        <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="popout">
+        <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-ctx="popout">
             ${iconSvg(isPopped ? 'back' : 'leaves-app')}
             <span>${isPopped ? 'Dock back into workspace' : 'Pop out into own window'}</span>
         </button>
         ${cli?.supportsFork ? `
-            <button type="button" class="ag-pop-menu-item" role="menuitem" data-ctx="fork">
+            <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-ctx="fork">
                 ${branchSvg()}
                 <span>Fork as copy</span>
             </button>
@@ -1425,34 +1436,23 @@ function openRowContextMenu(sessionId, clientX, clientY, container, store, actio
 
         <hr class="ag-pop-sep">
 
-        <button type="button" class="ag-pop-menu-item danger" role="menuitem" data-ctx="end">
+        <button type="button" class="hk-menu-item ag-pop-menu-item danger" role="menuitem" data-ctx="end">
             ${iconSvg('close')}
             <span>End session</span>
         </button>
     `;
 
-    document.body.append(menu);
-    openContextMenuEl = menu;
-
-    // Position and clamp inside viewport
-    const mw = menu.offsetWidth;
-    const mh = menu.offsetHeight;
-    const left = Math.max(8, Math.min(clientX, window.innerWidth - mw - 8));
-    const top = Math.max(8, Math.min(clientY, window.innerHeight - mh - 8));
-    menu.style.left = `${left}px`;
-    menu.style.top = `${top}px`;
-
-    menu.addEventListener('click', e => {
+    menu.onclick = e => {
         const secChip = e.target.closest('[data-ctx-section]');
         if (secChip) {
-            closeRowContextMenu();
+            close(menu, 'pick');
             actions.moveSessionToSection(sessionId, secChip.dataset.ctxSection || null);
             return;
         }
         const item = e.target.closest('[data-ctx]');
         if (!item) return;
         const act = item.dataset.ctx;
-        closeRowContextMenu();
+        close(menu, 'pick');
         if (act === 'toggle-open') actions.clickSession(sessionId);
         else if (act === 'rename') startDrawerInlineRename(container, sessionId, store, actions);
         else if (act === 'pin') actions.togglePinSession(sessionId);
@@ -1462,25 +1462,26 @@ function openRowContextMenu(sessionId, clientX, clientY, container, store, actio
             if (isPopped) actions.dockBackSession(sessionId);
             else actions.popOutSession(sessionId);
         } else if (act === 'fork') actions.forkSession(sessionId);
-        else if (act === 'end') actions.endSession(sessionId);
-    });
+        else if (act === 'end') {
+            confirmEndSession(document, session, () => actions.endSession(sessionId));
+        }
+    };
 
-    const onDown = e => {
-        if (!menu.contains(e.target)) closeRowContextMenu();
+    menu.onkeydown = e => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+        const items = [...menu.querySelectorAll('[role="menuitem"]')];
+        if (!items.length) return;
+        e.preventDefault();
+        const at = items.indexOf(document.activeElement);
+        let next = 0;
+        if (e.key === 'ArrowDown') next = at < 0 ? 0 : (at + 1) % items.length;
+        else if (e.key === 'ArrowUp') next = at <= 0 ? items.length - 1 : at - 1;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = items.length - 1;
+        items[next]?.focus();
     };
-    const onKey = e => {
-        if (e.key === 'Escape') { e.preventDefault(); closeRowContextMenu(); }
-    };
-    const onResizeOrScroll = () => closeRowContextMenu();
 
-    window.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('keydown', onKey, true);
-    window.addEventListener('resize', onResizeOrScroll);
-    cleanupContextMenuListeners = () => {
-        window.removeEventListener('pointerdown', onDown, true);
-        window.removeEventListener('keydown', onKey, true);
-        window.removeEventListener('resize', onResizeOrScroll);
-    };
+    menu.openAt(where, opener);
 }
 
 function wireDrawerResizer(container, store) {
@@ -1488,10 +1489,30 @@ function wireDrawerResizer(container, store) {
     const handle = container.querySelector('#ag-drawer-resizer');
     if (!ws || !handle) return;
 
+    const commitWidth = nextWidth => {
+        const clamped = clampDrawerWidth(nextWidth);
+        if (clamped === clampDrawerWidth(store.get().ui.drawerWidth)) return;
+        ws.style.setProperty('--ag-drawer-w', `${clamped}px`);
+        handle.setAttribute('aria-valuenow', String(clamped));
+        pendingFocusSelector = '#ag-drawer-resizer';
+        store.update(s => { s.ui.drawerWidth = clamped; });
+    };
+
     handle.addEventListener('dblclick', () => {
         if (clampDrawerWidth(store.get().ui.drawerWidth) === DRAWER_DEFAULT_W) return;
         ws.style.setProperty('--ag-drawer-w', `${DRAWER_DEFAULT_W}px`);
+        handle.setAttribute('aria-valuenow', String(DRAWER_DEFAULT_W));
         store.update(s => { s.ui.drawerWidth = DRAWER_DEFAULT_W; });
+    });
+
+    handle.addEventListener('keydown', e => {
+        const cur = clampDrawerWidth(store.get().ui.drawerWidth);
+        const step = e.shiftKey ? 40 : 16;
+        if (e.key === 'ArrowLeft') { e.preventDefault(); commitWidth(cur - step); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); commitWidth(cur + step); }
+        else if (e.key === 'Home') { e.preventDefault(); commitWidth(DRAWER_MIN_W); }
+        else if (e.key === 'End') { e.preventDefault(); commitWidth(DRAWER_MAX_W); }
+        else if (e.key === 'Enter' || e.key === '0') { e.preventDefault(); commitWidth(DRAWER_DEFAULT_W); }
     });
 
     handle.addEventListener('pointerdown', e => {
@@ -1512,6 +1533,7 @@ function wireDrawerResizer(container, store) {
             }
             latest = clampDrawerWidth(ev.clientX - wsLeft);
             ws.style.setProperty('--ag-drawer-w', `${latest}px`);
+            handle.setAttribute('aria-valuenow', String(latest));
         };
         let finished = false;
         const cleanupResize = (commit) => {
@@ -1648,9 +1670,15 @@ function buildNodeElement(node, store, actions, ctx) {
     const aEl = buildNodeElement(node.a, store, actions, ctx);
     const divider = document.createElement('div');
     divider.className = `ag-splitter dir-${node.dir}`;
+    divider.dataset.splitterId = node.id;
+    divider.tabIndex = 0;
     divider.setAttribute('role', 'separator');
     divider.setAttribute('aria-orientation', node.dir === 'row' ? 'vertical' : 'horizontal');
-    divider.title = 'Drag to resize · Double-click to equalize';
+    divider.setAttribute('aria-label', node.dir === 'row' ? 'Resize columns' : 'Resize rows');
+    divider.setAttribute('aria-valuemin', '15');
+    divider.setAttribute('aria-valuemax', '85');
+    divider.setAttribute('aria-valuenow', String(Math.round(node.ratio * 100)));
+    divider.title = 'Drag or use arrow keys to resize · Double-click or Enter to equalize';
     const bEl = buildNodeElement(node.b, store, actions, ctx);
 
     splitEl.append(aEl, divider, bEl);
@@ -1671,9 +1699,30 @@ function applySplitGrid(splitEl, dir, ratio) {
 }
 
 function wireSplitter(divider, splitEl, node, store, actions) {
+    const commitRatio = next => {
+        const clamped = clampRatio(next);
+        if (Math.abs(clamped - node.ratio) < 0.001) return;
+        applySplitGrid(splitEl, node.dir, clamped);
+        divider.setAttribute('aria-valuenow', String(Math.round(clamped * 100)));
+        pendingFocusSelector = `.ag-splitter[data-splitter-id="${CSS.escape(node.id)}"]`;
+        store.update(s => { s.ui.layout = setSplitRatio(s.ui.layout, node.id, clamped); });
+    };
+
     divider.addEventListener('dblclick', () => {
         if (Math.abs(node.ratio - 0.5) < 0.001) return;
+        divider.setAttribute('aria-valuenow', '50');
         store.update(s => { s.ui.layout = setSplitRatio(s.ui.layout, node.id, 0.5); });
+    });
+
+    divider.addEventListener('keydown', e => {
+        const step = e.shiftKey ? 0.1 : 0.05;
+        const decKey = node.dir === 'row' ? 'ArrowLeft' : 'ArrowUp';
+        const incKey = node.dir === 'row' ? 'ArrowRight' : 'ArrowDown';
+        if (e.key === decKey) { e.preventDefault(); commitRatio(node.ratio - step); }
+        else if (e.key === incKey) { e.preventDefault(); commitRatio(node.ratio + step); }
+        else if (e.key === 'Home') { e.preventDefault(); commitRatio(0); }
+        else if (e.key === 'End') { e.preventDefault(); commitRatio(1); }
+        else if (e.key === 'Enter' || e.key === '0') { e.preventDefault(); commitRatio(0.5); }
     });
 
     divider.addEventListener('pointerdown', e => {
@@ -1697,6 +1746,7 @@ function wireSplitter(divider, splitEl, node, store, actions) {
                 : (ev.clientY - rect.top) / Math.max(1, rect.height);
             latestRatio = clampRatio(raw);
             applySplitGrid(splitEl, node.dir, latestRatio);
+            divider.setAttribute('aria-valuenow', String(Math.round(latestRatio * 100)));
         };
         let finished = false;
         const cleanupSplit = (commit) => {

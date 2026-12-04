@@ -590,6 +590,46 @@ function openTerminalResumeWarning(doc, onConfirm) {
     openDialog(dlg);
 }
 
+/** Confirms before ending a session from either the drawer context menu or pane Title menu. */
+export function confirmEndSession(doc, session, onConfirm) {
+    if (!doc || !session) return;
+    let dlg = doc.getElementById('ag-end-session-dialog');
+    if (!dlg) {
+        dlg = doc.createElement('dialog');
+        dlg.id = 'ag-end-session-dialog';
+        dlg.className = 'hk-dialog';
+        dlg.setAttribute('aria-labelledby', 'ag-end-session-title');
+        doc.body.append(dlg);
+    }
+
+    const busy = session.state === 'working' || session.state === 'starting' || (session.backgroundTasks?.length > 0);
+    const detail = session.state === 'in-terminal'
+        ? `End “${session.title}”? This removes it from Agora’s live list; the terminal window keeps running.`
+        : busy
+            ? `End “${session.title}”? This stops its active work cleanly and keeps the transcript in history.`
+            : `End “${session.title}”? This closes the managed CLI process cleanly and keeps the transcript in history.`;
+
+    dlg.innerHTML = `
+        <div class="hk-dialog-body">
+            <div class="hk-dialog-head">
+                <h2 class="hk-dialog-title" id="ag-end-session-title">End session?</h2>
+                <button type="button" class="hk-icon-button small" data-close aria-label="Close">${iconSvg('close')}</button>
+            </div>
+            <p>${esc(detail)}</p>
+            <div class="hk-dialog-actions">
+                <button type="button" class="hk-button" data-close>Cancel</button>
+                <button type="button" class="hk-button danger primary" id="ag-end-session-confirm">End session</button>
+            </div>
+        </div>
+    `;
+
+    dlg.querySelector('#ag-end-session-confirm')?.addEventListener('click', () => {
+        closeDialog(dlg, 'pick');
+        onConfirm();
+    });
+    openDialog(dlg);
+}
+
 /**
  * Renders a single session into `host`.
  * Options: { paneId, paneCount, isMaximized, isPopout, onInteract, onClosePane,
@@ -799,7 +839,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                             <button type="button" class="hk-icon-button small" data-find-close title="Close find (Esc)" aria-label="Close find">${iconSvg('close')}</button>
                         </div>
 
-                        <div class="ag-stream hk-scroll ${hasJumpRail ? 'has-jump-rail' : ''}" data-stream>
+                        <div class="ag-stream ${hasJumpRail ? 'has-jump-rail' : ''}" data-stream>
                             <div class="ag-stream-inner">
                                 ${streamHtml}
                             </div>
@@ -872,11 +912,15 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         onInteract, onClosePane, onToggleMaximize, onDockBack, signal: ac.signal,
     });
 
-    const pendingCardId = pendingInspectorFocusByPane.get(paneId);
-    if (pendingCardId) {
+    const pendingFocusTarget = pendingInspectorFocusByPane.get(paneId);
+    if (pendingFocusTarget) {
         pendingInspectorFocusByPane.delete(paneId);
         requestAnimationFrame(() => {
-            host.querySelector(`[data-insp-collapse="${CSS.escape(pendingCardId)}"]`)?.focus();
+            if (pendingFocusTarget === '__resizer__') {
+                host.querySelector('[data-inspector-resizer]')?.focus();
+            } else {
+                host.querySelector(`[data-insp-collapse="${CSS.escape(pendingFocusTarget)}"]`)?.focus();
+            }
         });
     }
 }
@@ -892,17 +936,17 @@ function renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasB
 
     return `
         <div class="ag-pop-menu-list">
-            <button type="button" class="ag-pop-menu-item" data-act="rename-session">
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="rename-session">
                 ${iconSvg('edit')}
                 <span>Rename</span>
                 <kbd class="ag-kbd">R</kbd>
             </button>
-            <button type="button" class="ag-pop-menu-item" data-act="toggle-pin">
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="toggle-pin">
                 ${pinSvg()}
                 <span>${session.pinned ? 'Unpin session' : 'Pin to top'}</span>
                 <kbd class="ag-kbd">P</kbd>
             </button>
-            <button type="button" class="ag-pop-menu-item" data-act="toggle-unread">
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="toggle-unread">
                 ${iconSvg('messages')}
                 <span>${session.unread ? 'Mark as read' : 'Mark as unread'}</span>
                 <kbd class="ag-kbd">U</kbd>
@@ -925,26 +969,26 @@ function renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasB
         <hr class="ag-pop-sep">
 
         <div class="ag-pop-menu-list">
-            <button type="button" class="ag-pop-menu-item" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>
                 ${iconSvg('switch-mode')}
                 <span>${blockImmediate ? 'Switch at next stop…' : 'Switch account…'}</span>
             </button>
             ${cli.supportsFork ? `
-                <button type="button" class="ag-pop-menu-item" data-act="fork-session">
+                <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="fork-session">
                     ${branchSvg()}
                     <span>Fork as copy</span>
                 </button>
             ` : ''}
-            <button type="button" class="ag-pop-menu-item" data-act="open-cli" ${blockImmediate ? `disabled title="${esc(blockReason)}"` : ''}>
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="open-cli" ${blockImmediate ? `disabled title="${esc(blockReason)}"` : ''}>
                 ${iconSvg('leaves-app')}
                 <span>Open in real CLI</span>
             </button>
-            <button type="button" class="ag-pop-menu-item" data-act="copy-folder">
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="copy-folder">
                 ${folderSvg()}
                 <span>Copy folder path</span>
             </button>
             ${!isPopout ? `
-                <button type="button" class="ag-pop-menu-item" data-act="pop-out">
+                <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="pop-out">
                     ${iconSvg('leaves-app')}
                     <span>Pop out into own window</span>
                 </button>
@@ -958,13 +1002,13 @@ function renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasB
                 <div class="ag-pop-row-title">Automations</div>
                 <div class="hk-note">Auto-switch & reset resume</div>
             </div>
-            <hk-switch class="hk-switch" data-auto-switch ${session.exemptFromAutomations ? '' : 'checked'} label="Allow automations on this session"></hk-switch>
+            <hk-switch data-auto-switch ${session.exemptFromAutomations ? '' : 'checked'} label="Allow automations on this session"></hk-switch>
         </div>
 
         <hr class="ag-pop-sep">
 
         <div class="ag-pop-menu-list">
-            <button type="button" class="ag-pop-menu-item danger" data-act="end-session">
+            <button type="button" class="hk-menu-item ag-pop-menu-item danger" data-act="end-session">
                 ${iconSvg('close')}
                 <span>End session</span>
             </button>
@@ -980,9 +1024,22 @@ function renderInspector({ session, state, cli, acc, stats, now, takesCommands, 
     const collapsed = new Set(state.ui.inspectorCollapsedCards ?? []);
     const visibleOrder = order.filter(id => INSPECTOR_CARDS[id] && !hidden.has(id));
 
+    const inspectorWidth = clampInspectorWidth(state.ui.inspectorWidth);
+
     return `
         <aside class="ag-inspector" aria-label="Session inspector" data-inspector>
-            <div class="ag-inspector-resizer" data-inspector-resizer role="separator" aria-orientation="vertical" aria-label="Resize session inspector" title="Drag to resize · Double-click to reset"></div>
+            <div
+                class="ag-inspector-resizer"
+                data-inspector-resizer
+                role="separator"
+                tabindex="0"
+                aria-orientation="vertical"
+                aria-label="Resize session inspector"
+                aria-valuemin="${INSPECTOR_MIN_W}"
+                aria-valuemax="${INSPECTOR_MAX_W}"
+                aria-valuenow="${inspectorWidth}"
+                title="Drag or use arrow keys to resize · Double-click or Enter to reset"
+            ></div>
             <div class="ag-inspector-head">
                 <span class="ag-inspector-title">Inspector</span>
                 <div class="ag-inspector-head-acts">
@@ -995,7 +1052,7 @@ function renderInspector({ session, state, cli, acc, stats, now, takesCommands, 
                 </div>
             </div>
 
-            <div class="ag-inspector-scroll hk-scroll" data-inspector-cards>
+            <div class="ag-inspector-scroll" data-inspector-cards>
                 ${visibleOrder.length ? visibleOrder.map(cardId => renderInspectorCard(cardId, {
                     session, state, cli, acc, stats, now, takesCommands,
                     isCollapsed: collapsed.has(cardId),
@@ -1187,7 +1244,7 @@ function renderInspectorCustomizePopover(state) {
                 <div class="ag-pop-row-title">Auto-open when wide</div>
                 <div class="hk-note">Open inspector in single-pane view</div>
             </div>
-            <hk-switch class="hk-switch" data-insp-auto-wide ${state.ui.inspectorAutoOpenWide ? 'checked' : ''} label="Open inspector automatically on wide panes"></hk-switch>
+            <hk-switch data-insp-auto-wide ${state.ui.inspectorAutoOpenWide ? 'checked' : ''} label="Open inspector automatically on wide panes"></hk-switch>
         </div>
 
         <hr class="ag-pop-sep">
@@ -1207,7 +1264,7 @@ function renderInspectorCustomizePopover(state) {
         <hr class="ag-pop-sep">
 
         <div class="ag-pop-menu-list">
-            <button type="button" class="ag-pop-menu-item" data-act="reset-inspector-cards">
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="reset-inspector-cards">
                 ${iconSvg('reset')}
                 <span>Reset card order & visibility</span>
             </button>
@@ -2233,7 +2290,7 @@ function wireJumpRailAndScroll(host, paneId, sessionId) {
     rail.addEventListener('pointerleave', hidePreview);
 }
 
-function wireInspectorResizer(host, store) {
+function wireInspectorResizer(host, paneId, store) {
     const shell = host.querySelector('.ag-session-shell');
     const inspector = host.querySelector('[data-inspector]');
     const handle = host.querySelector('[data-inspector-resizer]');
@@ -2245,12 +2302,34 @@ function wireInspectorResizer(host, store) {
         for (const el of doc.querySelectorAll('.ag-session-shell')) {
             el.style.setProperty('--ag-inspector-w', `${widthPx}px`);
         }
+        for (const resizer of doc.querySelectorAll('[data-inspector-resizer]')) {
+            resizer.setAttribute('aria-valuenow', String(widthPx));
+        }
+    };
+
+    const commitWidth = nextWidth => {
+        const clamped = clampInspectorWidth(nextWidth);
+        if (clamped === clampInspectorWidth(store.get().ui.inspectorWidth)) return;
+        applyWidth(clamped);
+        pendingInspectorFocusByPane.set(paneId, '__resizer__');
+        store.update(s => { s.ui.inspectorWidth = clamped; });
     };
 
     handle.addEventListener('dblclick', () => {
         if (clampInspectorWidth(store.get().ui.inspectorWidth) === INSPECTOR_DEFAULT_W) return;
         applyWidth(INSPECTOR_DEFAULT_W);
         store.update(s => { s.ui.inspectorWidth = INSPECTOR_DEFAULT_W; });
+    });
+
+    handle.addEventListener('keydown', e => {
+        const cur = clampInspectorWidth(store.get().ui.inspectorWidth);
+        const step = e.shiftKey ? 40 : 16;
+        // Left edge handle: ArrowLeft widens the right-side inspector; ArrowRight narrows it.
+        if (e.key === 'ArrowLeft') { e.preventDefault(); commitWidth(cur + step); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); commitWidth(cur - step); }
+        else if (e.key === 'Home') { e.preventDefault(); commitWidth(INSPECTOR_MIN_W); }
+        else if (e.key === 'End') { e.preventDefault(); commitWidth(INSPECTOR_MAX_W); }
+        else if (e.key === 'Enter' || e.key === '0') { e.preventDefault(); commitWidth(INSPECTOR_DEFAULT_W); }
     });
 
     handle.addEventListener('pointerdown', e => {
@@ -2470,7 +2549,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     const findInput = host.querySelector('[data-find-input]');
 
     wireJumpRailAndScroll(host, paneId, session.id);
-    wireInspectorResizer(host, store);
+    wireInspectorResizer(host, paneId, store);
     wireInspectorCardReorder(host, paneId, store);
 
     // Inline click-to-rename on session title (temporarily hides other header controls while the input sizes to its text up to the header width).
@@ -2641,8 +2720,9 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const wrapBtn = e.target.closest('[data-code-wrap]');
         if (wrapBtn) {
             const block = wrapBtn.closest('[data-code-block]');
-            const on = block?.classList.toggle('is-wrapped');
-            wrapBtn.classList.toggle('is-active', Boolean(on));
+            const on = Boolean(block?.classList.toggle('is-wrapped'));
+            wrapBtn.classList.toggle('is-active', on);
+            wrapBtn.setAttribute('aria-pressed', String(on));
             return;
         }
 
@@ -2660,7 +2740,13 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 store.update(() => {});
                 requestAnimationFrame(() => {
                     const retry = host.querySelector(`[data-diff-card="${CSS.escape(diffId)}"]`);
-                    retry?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    if (retry) {
+                        retry.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        retry.classList.remove('is-jump-target');
+                        void retry.offsetWidth;
+                        retry.classList.add('is-jump-target');
+                        setTimeout(() => retry.classList.remove('is-jump-target'), 950);
+                    }
                 });
                 return;
             }
@@ -2779,7 +2865,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             }
             if (act === 'end-session') {
                 closeAllPops();
-                actions.endSession(session.id);
+                confirmEndSession(host.ownerDocument, session, () => actions.endSession(session.id));
                 return;
             }
             if (act === 'close-pane') { onClosePane?.(); return; }
@@ -3158,19 +3244,27 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             effortTrigger.setAttribute('aria-expanded', 'true');
             effortFlyout.dataset.side = 'right';
             effortFlyout.style.top = '';
+            effortFlyout.style.transform = '';
 
             const popRect = modelPop.getBoundingClientRect();
             const flyRect = effortFlyout.getBoundingClientRect();
             const vw = doc.documentElement.clientWidth;
             const vh = win.innerHeight;
-            if (popRect.right + 10 + flyRect.width > vw - 8 && popRect.left - 10 - flyRect.width >= 8) {
+            const rightRoom = vw - 8 - (popRect.right + 10);
+            const leftRoom = popRect.left - 10 - 8;
+            if (flyRect.width > rightRoom && leftRoom >= rightRoom) {
                 effortFlyout.dataset.side = 'left';
             }
             const nextRect = effortFlyout.getBoundingClientRect();
-            if (nextRect.bottom > vh - 8) {
-                const shift = Math.ceil(nextRect.bottom - (vh - 8));
-                effortFlyout.style.top = `${-6 - shift}px`;
-            }
+            let shiftX = 0;
+            if (nextRect.right > vw - 8) shiftX = -Math.ceil(nextRect.right - (vw - 8));
+            else if (nextRect.left < 8) shiftX = Math.ceil(8 - nextRect.left);
+            if (shiftX) effortFlyout.style.transform = `translateX(${shiftX}px)`;
+
+            let shiftY = 0;
+            if (nextRect.bottom > vh - 8) shiftY = -Math.ceil(nextRect.bottom - (vh - 8));
+            if (nextRect.top + shiftY < 8) shiftY += Math.ceil(8 - (nextRect.top + shiftY));
+            if (shiftY) effortFlyout.style.top = `${-6 + shiftY}px`;
         };
 
         const scheduleCloseFlyout = () => {

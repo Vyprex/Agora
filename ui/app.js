@@ -75,8 +75,13 @@ const actions = {
         if (ws) {
             ws.classList.toggle('drawer-open', state.ui.drawerOpen);
             ws.classList.toggle('drawer-closed', !state.ui.drawerOpen);
+            const drawerWrap = ws.querySelector('.ag-drawer-wrap');
             const zone = ws.querySelector('#ag-edge-reveal-zone');
             const expandBtn = ws.querySelector('#btn-expand-drawer');
+            const collapseBtn = ws.querySelector('#btn-collapse-drawer');
+            const focusWasInDrawer = Boolean(drawerWrap?.contains(document.activeElement));
+            const focusWasOnExpand = document.activeElement === expandBtn;
+            if (drawerWrap) drawerWrap.inert = !state.ui.drawerOpen;
             if (zone) {
                 zone.setAttribute('aria-hidden', String(state.ui.drawerOpen));
                 if (state.ui.drawerOpen) zone.classList.remove('is-near');
@@ -84,6 +89,11 @@ const actions = {
             if (expandBtn) {
                 if (state.ui.drawerOpen) expandBtn.setAttribute('tabindex', '-1');
                 else expandBtn.removeAttribute('tabindex');
+            }
+            if (!state.ui.drawerOpen && focusWasInDrawer) {
+                expandBtn?.focus({ preventScroll: true });
+            } else if (state.ui.drawerOpen && focusWasOnExpand) {
+                collapseBtn?.focus({ preventScroll: true });
             }
         } else {
             store.update(() => {});
@@ -203,17 +213,48 @@ const actions = {
         (ui?.say ?? say)(`Created section "${clean}"`);
     },
     deleteSection(sectionId) {
-        let removedName = '';
+        let removed = null;
+        let removedIndex = -1;
+        let affectedSessionIds = [];
+        let savedOrder = null;
         store.update(s => {
-            const sec = s.ui.customSections?.find(x => x.id === sectionId);
-            if (!sec) return;
-            removedName = sec.name;
+            const idx = s.ui.customSections?.findIndex(x => x.id === sectionId) ?? -1;
+            if (idx < 0) return;
+            removedIndex = idx;
+            removed = structuredClone(s.ui.customSections[idx]);
+            const key = `sec:${sectionId}`;
+            savedOrder = Array.isArray(s.ui.sessionOrderByGroup?.[key])
+                ? [...s.ui.sessionOrderByGroup[key]]
+                : null;
             s.ui.customSections = s.ui.customSections.filter(x => x.id !== sectionId);
             for (const sess of s.sessions) {
-                if (sess.sectionId === sectionId) sess.sectionId = null;
+                if (sess.sectionId === sectionId) {
+                    affectedSessionIds.push(sess.id);
+                    sess.sectionId = null;
+                }
             }
         });
-        if (removedName) say(`Deleted section "${removedName}" (sessions kept)`);
+        if (removed) {
+            say(`Deleted section "${removed.name}" (sessions kept)`, {
+                undo: () => {
+                    store.update(s => {
+                        if (!Array.isArray(s.ui.customSections)) s.ui.customSections = [];
+                        if (!s.ui.customSections.some(x => x.id === removed.id)) {
+                            const at = Math.max(0, Math.min(removedIndex, s.ui.customSections.length));
+                            s.ui.customSections.splice(at, 0, removed);
+                        }
+                        for (const sid of affectedSessionIds) {
+                            const sess = s.sessions.find(x => x.id === sid);
+                            if (sess && !sess.sectionId) sess.sectionId = removed.id;
+                        }
+                        if (savedOrder) {
+                            if (!s.ui.sessionOrderByGroup) s.ui.sessionOrderByGroup = {};
+                            s.ui.sessionOrderByGroup[`sec:${removed.id}`] = savedOrder;
+                        }
+                    });
+                },
+            });
+        }
     },
     forkSession(sessionId, ui = null) {
         let newId = null;

@@ -1,5 +1,6 @@
 // Calm house Top-bar desktop shell (60 px), Quick Jump dialog (Ctrl+K), and Quit confirmation.
 
+import { chooseFrom } from './house-kit/choosing.js';
 import { iconSvg } from './house-kit/icons.js';
 import { closeDialog, openDialog, say } from './house-kit/layers.js';
 import { accountStatusText, esc, isLiveSession, stateTone } from './format.js';
@@ -53,7 +54,7 @@ function mountShell(appEl, store, actions) {
                 <input type="search" id="quick-jump-input" placeholder="Jump to a session, folder, or account…">
                 <button type="button" class="hk-search-clear" id="quick-jump-clear" aria-label="Clear">${iconSvg('close')}</button>
             </div>
-            <div class="hk-in-layer ag-jump-results" id="quick-jump-results"></div>
+            <div class="hk-list hk-in-layer ag-jump-results" id="quick-jump-results"></div>
         </dialog>
 
         <dialog class="hk-dialog" id="quit-dialog" aria-labelledby="quit-dialog-title">
@@ -141,14 +142,36 @@ function mountShell(appEl, store, actions) {
         });
     }
 
+    const jumpDialog = appEl.querySelector('#quick-jump-dialog');
     const jumpInput = appEl.querySelector('#quick-jump-input');
+    const jumpResults = appEl.querySelector('#quick-jump-results');
+    const activateJumpRow = row => {
+        if (!row) return;
+        closeDialog(jumpDialog, 'pick');
+        if (row.dataset.jumpSession) actions.openSession(row.dataset.jumpSession);
+        else if (row.dataset.jumpRoute) actions.navigate(row.dataset.jumpRoute);
+    };
+    if (jumpInput && jumpResults) {
+        chooseFrom(jumpInput, {
+            within: jumpResults,
+            row: '.ag-jump-row',
+            rows: () => [...jumpResults.querySelectorAll('.ag-jump-row')],
+            act: activateJumpRow,
+            leaveTo: jumpResults,
+        });
+        jumpResults.addEventListener('click', e => {
+            const row = e.target.closest('.ag-jump-row');
+            if (row) activateJumpRow(row);
+        });
+    }
     jumpInput?.addEventListener('input', () => {
-        drawQuickJumpResults(appEl, store, actions, jumpInput.value);
+        drawQuickJumpResults(appEl, store, jumpInput.value);
     });
     appEl.querySelector('#quick-jump-clear')?.addEventListener('click', () => {
         if (jumpInput) {
             jumpInput.value = '';
-            drawQuickJumpResults(appEl, store, actions, '');
+            drawQuickJumpResults(appEl, store, '');
+            jumpInput.hkChooser?.choose(null);
             jumpInput.focus();
         }
     });
@@ -172,7 +195,7 @@ function mountShell(appEl, store, actions) {
         actions.createSection(name, assignSessionId);
     });
 
-    drawQuickJumpResults(appEl, store, actions, '');
+    drawQuickJumpResults(appEl, store, '');
 }
 
 /** Updates header active states and health dot without remounting. */
@@ -203,26 +226,28 @@ export function renderShell(appEl, store, actions, renderMain) {
     renderMain(mainEl);
 }
 
-export function openQuickJump(appEl, store, actions) {
+export function openQuickJump(appEl, store) {
     const dialog = appEl.querySelector('#quick-jump-dialog');
     if (!dialog) return;
     const input = dialog.querySelector('#quick-jump-input');
     if (input) input.value = '';
-    drawQuickJumpResults(appEl, store, actions, '');
+    drawQuickJumpResults(appEl, store, '');
+    input?.hkChooser?.choose(null);
     openDialog(dialog);
     requestAnimationFrame(() => input?.focus());
 }
 
-function drawQuickJumpResults(appEl, store, actions, query) {
+function drawQuickJumpResults(appEl, store, query) {
     const host = appEl.querySelector('#quick-jump-results');
-    const dialog = appEl.querySelector('#quick-jump-dialog');
+    const input = appEl.querySelector('#quick-jump-input');
     if (!host) return;
     const state = store.get();
     const q = query.trim().toLowerCase();
     const now = Date.now();
 
     if (state.ui.protoScenario === 'empty') {
-        host.innerHTML = `<div class="hk-empty"><p class="hk-note">No sessions or accounts yet.</p></div>`;
+        host.innerHTML = `<div class="hk-empty hk-in-layer"><p class="hk-note">No sessions or accounts yet.</p></div>`;
+        input?.setAttribute('aria-expanded', 'false');
         return;
     }
 
@@ -240,7 +265,7 @@ function drawQuickJumpResults(appEl, store, actions, query) {
     const accountsById = new Map(state.accounts.map(a => [a.id, a]));
 
     host.innerHTML = `
-        <div class="ag-jump-scroll hk-scroll">
+        <div class="ag-jump-scroll">
             ${matchedSessions.length ? `
                 <div class="ag-jump-group-head">Sessions</div>
                 <div role="listbox" aria-label="Sessions">
@@ -248,8 +273,8 @@ function drawQuickJumpResults(appEl, store, actions, query) {
                         const acc = accountsById.get(s.accountId);
                         const cli = state.clis[s.cli];
                         return `
-                            <div class="hk-row ag-jump-row" role="option" data-jump-session="${esc(s.id)}">
-                                <button type="button" class="hk-row-main ag-jump-btn">
+                            <div class="hk-row ag-jump-row" role="option" aria-selected="false" data-jump-session="${esc(s.id)}">
+                                <button type="button" class="hk-row-main ag-jump-btn" tabindex="-1">
                                     <span class="ag-state-dot tone-${stateTone(s)}" aria-hidden="true"></span>
                                     <span class="ag-jump-title">${esc(s.title)}</span>
                                     <span class="ag-jump-sub">${esc(s.repoLabel)} · ${esc(cli.name)} · ${esc(acc?.name ?? '')}</span>
@@ -267,8 +292,8 @@ function drawQuickJumpResults(appEl, store, actions, query) {
                         const cli = state.clis[a.cli];
                         const stat = accountStatusText(a, now);
                         return `
-                            <div class="hk-row ag-jump-row" role="option" data-jump-route="overview">
-                                <button type="button" class="hk-row-main ag-jump-btn">
+                            <div class="hk-row ag-jump-row" role="option" aria-selected="false" data-jump-route="overview">
+                                <button type="button" class="hk-row-main ag-jump-btn" tabindex="-1">
                                     <span class="ag-state-dot tone-${a.state === 'ready' ? 'good' : 'warn'}" aria-hidden="true"></span>
                                     <span class="ag-jump-title">${esc(cli.name)} · ${esc(a.name)}</span>
                                     <span class="ag-jump-sub hk-figures">${esc(stat)}</span>
@@ -280,18 +305,12 @@ function drawQuickJumpResults(appEl, store, actions, query) {
             ` : ''}
 
             ${!matchedSessions.length && !matchedAccounts.length ? `
-                <div class="hk-empty"><p class="hk-note">No matches for “${esc(query)}”.</p></div>
+                <div class="hk-empty hk-in-layer"><p class="hk-note">No matches for “${esc(query)}”.</p></div>
             ` : ''}
         </div>
     `;
 
-    host.onclick = e => {
-        const row = e.target.closest('.ag-jump-row');
-        if (!row) return;
-        closeDialog(dialog, 'pick');
-        if (row.dataset.jumpSession) actions.openSession(row.dataset.jumpSession);
-        else if (row.dataset.jumpRoute) actions.navigate(row.dataset.jumpRoute);
-    };
+    input?.setAttribute('aria-expanded', String(matchedSessions.length + matchedAccounts.length > 0));
 }
 
 export function openQuitDialog(appEl, store) {
