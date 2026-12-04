@@ -226,9 +226,9 @@ app alone leaves the prototype behind for good.
   prior size when hidden, while deliberately dragged/resized layouts leave an empty slot so
   siblings stay steady, returning to the empty canvas with *New session* only when the last session
   closes; no explicit pane focus — clicking a drawer row switches the active session in 1-pane
-  mode, fills an empty slot in multi-pane mode, hides an already-open session on plain click in
-  multi-pane mode (leaving an empty slot for deliberate layouts or collapsing an auto-split,
-  enabling 2-click drawer swapping), pulses an already-open pane in 1-pane mode, and leaves
+  mode, fills an empty slot in multi-pane mode, hides an already-open session on click or
+  `Ctrl+Click` in multi-pane mode (leaving an empty slot for deliberate layouts or collapsing an
+  auto-split, enabling 2-click drawer swapping), pulses an already-open pane in 1-pane mode, and leaves
   occupied multi-pane layouts steady on clicks to unopened sessions (use `Ctrl+Click`, *Open in
   split*, or drag onto a pane/edge to split or replace), clamped draggable dividers with quiet-when-default
   double-click equalize, maximize/restore beside hide), resizable (220–420 px, quiet-when-default
