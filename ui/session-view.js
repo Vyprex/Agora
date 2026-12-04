@@ -96,7 +96,6 @@ export function restorePaneFocus(container, saved) {
 const INSPECTOR_MIN_W = 220;
 const INSPECTOR_MAX_W = 420;
 const INSPECTOR_DEFAULT_W = 288;
-const fileDiffCycleByPane = new Map(); // `${paneId}:${file}` -> last jumped index
 
 const BG_KIND_LABELS = {
     shell: { singular: 'shell', plural: 'shells' },
@@ -123,6 +122,44 @@ function groupBackgroundTasks(tasks) {
         const meta = BG_KIND_LABELS[key] ?? { singular: key, plural: `${key}s` };
         return { key, items, ...meta };
     });
+}
+
+function resolveSubagentCardId(session, task) {
+    if (bgKindKey(task) !== 'subagent') return null;
+    if (task.itemId && session.items.some(x => x.id === task.itemId)) return task.itemId;
+    for (let i = session.items.length - 1; i >= 0; i--) {
+        if (session.items[i].kind === 'subagent') return session.items[i].id;
+    }
+    return null;
+}
+
+/** Formats unified diff lines with hunk-tracked line numbers (shared by inline cards and Diff review). */
+function formatDiffLinesHtml(lines) {
+    let oldLn = 1;
+    let newLn = 1;
+    return lines.map(line => {
+        const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+        if (hunk) {
+            oldLn = Number(hunk[1]);
+            newLn = Number(hunk[2]);
+            return `<span class="ag-diff-line hunk"><span class="ag-diff-ln" aria-hidden="true">··</span>${esc(line)}</span>`;
+        }
+        if (line.startsWith('@@ ')) {
+            return `<span class="ag-diff-line hunk"><span class="ag-diff-ln" aria-hidden="true">··</span>${esc(line)}</span>`;
+        }
+        if (line.startsWith('+')) {
+            const ln = String(newLn++).padStart(3, ' ');
+            return `<span class="ag-diff-line add"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
+        }
+        if (line.startsWith('-')) {
+            const ln = String(oldLn++).padStart(3, ' ');
+            return `<span class="ag-diff-line del"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
+        }
+        const ln = String(newLn).padStart(3, ' ');
+        oldLn++;
+        newLn++;
+        return `<span class="ag-diff-line "><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
+    }).join('\n');
 }
 
 function clampInspectorWidth(w) {
@@ -517,6 +554,151 @@ export function openContextDialog(doc, session, store) {
     openDialog(dlg);
 }
 
+/** Opens the Diff review dialog for `session`, defaulting to combined net diff with per-edit steps. */
+function openDiffReviewDialog(doc, session, initialFile, onShowInChat) {
+    const stats = computeSessionStats(session);
+    const files = stats.changedFiles;
+    if (!files.length) return;
+
+    let dlg = doc.getElementById('ag-diff-review-dialog');
+    if (!dlg) {
+        dlg = doc.createElement('dialog');
+        dlg.id = 'ag-diff-review-dialog';
+        dlg.className = 'hk-dialog hk-wide ag-diff-dialog';
+        dlg.setAttribute('aria-labelledby', 'ag-diff-dlg-title');
+        doc.body.append(dlg);
+    }
+
+    let currentFile = files.some(f => f.file === initialFile) ? initialFile : files[0].file;
+    let mode = 'combined'; // 'combined' | edit index (number)
+    let wrapped = false;
+
+    const render = () => {
+        const edits = session.items.filter(item => item.kind === 'diff' && item.file === currentFile);
+        const fileEntry = files.find(f => f.file === currentFile) ?? files[0];
+        const multiEdits = edits.length > 1;
+        if (!multiEdits) mode = 'combined';
+        else if (mode !== 'combined' && (typeof mode !== 'number' || !edits[mode])) mode = 'combined';
+
+        let shownLines = [];
+        let shownAdded = fileEntry?.added ?? 0;
+        let shownRemoved = fileEntry?.removed ?? 0;
+        let chatTargetId = edits[edits.length - 1]?.id ?? null;
+
+        if (mode === 'combined') {
+            if (edits.length === 1) {
+                shownLines = edits[0].lines ?? [];
+            } else {
+                edits.forEach((ed, idx) => {
+                    if (idx > 0) shownLines.push(`@@ Edit ${idx + 1} (${fmtClock(ed.time)}) @@`);
+                    shownLines.push(...(ed.lines ?? []));
+                });
+            }
+        } else {
+            const ed = edits[mode];
+            shownLines = ed.lines ?? [];
+            shownAdded = ed.added;
+            shownRemoved = ed.removed;
+            chatTargetId = ed.id;
+        }
+
+        const rawDiff = shownLines.join('\n');
+
+        dlg.innerHTML = `
+            <div class="hk-dialog-body ag-diff-dlg-body">
+                <div class="hk-dialog-head">
+                    <div class="ag-diff-dlg-title-wrap">
+                        <h2 class="hk-dialog-title" id="ag-diff-dlg-title">Changed files</h2>
+                        <p class="hk-note ag-truncate">${esc(session.title)} · ${files.length} ${files.length === 1 ? 'file' : 'files'} (<span class="ag-good-text">+${stats.totalAdded}</span> <span class="ag-danger-text">−${stats.totalRemoved}</span>)</p>
+                    </div>
+                    <button type="button" class="hk-icon-button small" data-close aria-label="Close">${iconSvg('close')}</button>
+                </div>
+
+                ${files.length > 1 ? `
+                    <div class="ag-diff-file-tabs" role="tablist" aria-label="Changed files">
+                        ${files.map(f => {
+                            const active = f.file === currentFile;
+                            const base = f.file.split('/').pop();
+                            return `
+                                <button type="button" class="ag-diff-file-tab ${active ? 'is-active' : ''}" role="tab" aria-selected="${active}" data-diff-file="${esc(f.file)}" title="${esc(f.file)}">
+                                    <span class="ag-mono ag-truncate">${esc(base)}</span>
+                                    <span class="hk-figures ag-diff-stats"><span class="ag-good-text">+${f.added}</span> <span class="ag-danger-text">−${f.removed}</span></span>
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+                ` : ''}
+
+                <div class="ag-diff-dlg-toolbar">
+                    <span class="ag-mono ag-truncate" title="${esc(currentFile)}">${esc(currentFile)}</span>
+                    <span class="hk-figures ag-diff-stats">
+                        <span class="ag-good-text">+${shownAdded}</span>
+                        <span class="ag-danger-text">−${shownRemoved}</span>
+                    </span>
+                    ${multiEdits ? `
+                        <div class="ag-diff-mode-tabs" role="group" aria-label="Diff view">
+                            <button type="button" class="ag-micro-pill ${mode === 'combined' ? 'is-active' : ''}" aria-pressed="${mode === 'combined'}" data-diff-mode="combined">Combined</button>
+                            ${edits.map((ed, idx) => `
+                                <button type="button" class="ag-micro-pill ${mode === idx ? 'is-active' : ''}" aria-pressed="${mode === idx}" data-diff-mode="${idx}" title="Edit ${idx + 1} at ${esc(fmtClock(ed.time))}">Edit ${idx + 1}</button>
+                            `).join('')}
+                        </div>
+                    ` : ''}
+                    <div class="ag-diff-dlg-actions ag-push-end">
+                        ${chatTargetId ? `<button type="button" class="ag-micro-pill" data-diff-show-chat="${esc(chatTargetId)}" title="Jump to this diff in the conversation">Show in chat</button>` : ''}
+                        <button type="button" class="ag-micro-pill ${wrapped ? 'is-active' : ''}" aria-pressed="${wrapped}" data-diff-wrap title="Toggle line wrap">Wrap</button>
+                        <button type="button" class="ag-micro-pill" data-diff-copy="${esc(currentFile)}" title="Copy file path">Path</button>
+                        <button type="button" class="ag-micro-pill" data-diff-copy="${esc(rawDiff)}" title="Copy diff">Copy</button>
+                    </div>
+                </div>
+
+                <div class="ag-diff-dlg-scroll ${wrapped ? 'is-wrapped' : ''}">
+                    <pre class="ag-diff-body">${formatDiffLinesHtml(shownLines)}</pre>
+                </div>
+            </div>
+        `;
+    };
+
+    dlg.onclick = e => {
+        const fileBtn = e.target.closest('[data-diff-file]');
+        if (fileBtn) {
+            currentFile = fileBtn.dataset.diffFile;
+            mode = 'combined';
+            render();
+            return;
+        }
+        const modeBtn = e.target.closest('[data-diff-mode]');
+        if (modeBtn) {
+            const raw = modeBtn.dataset.diffMode;
+            mode = raw === 'combined' ? 'combined' : Number(raw);
+            render();
+            return;
+        }
+        const wrapBtn = e.target.closest('[data-diff-wrap]');
+        if (wrapBtn) {
+            wrapped = !wrapped;
+            render();
+            return;
+        }
+        const showChatBtn = e.target.closest('[data-diff-show-chat]');
+        if (showChatBtn) {
+            const diffId = showChatBtn.dataset.diffShowChat;
+            closeDialog(dlg, 'pick');
+            onShowInChat?.(diffId);
+            return;
+        }
+        const copyBtn = e.target.closest('[data-diff-copy]');
+        if (copyBtn) {
+            navigator.clipboard?.writeText(copyBtn.dataset.diffCopy).catch(() => {});
+            const orig = copyBtn.textContent;
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = orig; }, 1200);
+        }
+    };
+
+    render();
+    openDialog(dlg);
+}
+
 function openRewindDialog(doc, session, msgId, store) {
     let dlg = doc.getElementById('ag-rewind-dialog');
     if (!dlg) {
@@ -753,23 +935,27 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     // different kinds stay separate pills). Hidden via CSS while the inspector is open.
     const bgGroups = hasBg ? groupBackgroundTasks(session.backgroundTasks) : [];
     const bgGroupPopoversHtml = bgGroups
-        .filter(g => g.items.length >= 2)
         .map(g => {
             const popId = `${paneId}-bg-${g.key}-pop`;
+            const kindLabel = g.items.length === 1 ? g.singular : g.plural;
             return `
-                <hk-popover id="${esc(popId)}" class="hk-popover ag-bg-popover" label="Running ${esc(g.plural)}">
-                    <div class="ag-pop-label">Running ${esc(g.plural)} (${g.items.length})</div>
+                <hk-popover id="${esc(popId)}" class="hk-popover ag-bg-popover" label="Running ${esc(kindLabel)}">
+                    <div class="ag-pop-label">Running ${esc(kindLabel)} (${g.items.length})</div>
                     <div class="ag-bg-pop-list">
-                        ${g.items.map(task => `
-                            <div class="ag-bg-pop-row">
-                                <span class="ag-bg-pulse" aria-hidden="true"></span>
-                                <div class="ag-bg-pop-info">
-                                    <span class="ag-mono ag-truncate" title="${esc(task.label)}">${esc(task.label)}</span>
-                                    <span class="hk-note hk-figures" data-live-elapsed="${task.startedAt}">${esc(fmtElapsed(now - task.startedAt))}</span>
+                        ${g.items.map(task => {
+                            const subCardId = resolveSubagentCardId(session, task);
+                            return `
+                                <div class="ag-bg-pop-row">
+                                    <span class="ag-bg-pulse" aria-hidden="true"></span>
+                                    <div class="ag-bg-pop-info">
+                                        <span class="ag-mono ag-truncate" title="${esc(task.label)}">${esc(task.label)}</span>
+                                        <span class="hk-note hk-figures" data-live-elapsed="${task.startedAt}">${esc(fmtElapsed(now - task.startedAt))}</span>
+                                    </div>
+                                    ${subCardId ? `<button type="button" class="ag-insp-mini-btn" data-jump-subagent="${esc(subCardId)}" title="Jump to subagent card in conversation">Show</button>` : ''}
+                                    <button type="button" class="ag-insp-mini-btn danger" data-stop-bg="${esc(task.id)}">Stop</button>
                                 </div>
-                                <button type="button" class="ag-insp-mini-btn danger" data-stop-bg="${esc(task.id)}">Stop</button>
-                            </div>
-                        `).join('')}
+                            `;
+                        }).join('')}
                     </div>
                 </hk-popover>
             `;
@@ -778,27 +964,12 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const bgHtml = hasBg ? `
         <div class="ag-bg-pill-bar" aria-label="Running background work">
             ${bgGroups.map(g => {
-                if (g.items.length === 1) {
-                    const task = g.items[0];
-                    return `
-                        <div class="ag-bg-pill" data-bg-kind="${esc(g.key)}">
-                            <span class="ag-bg-pulse" aria-hidden="true"></span>
-                            <span class="ag-bg-kind">${esc(g.singular)}</span>
-                            <span class="ag-bg-sep">·</span>
-                            <span class="ag-bg-cmd ag-mono" title="${esc(task.label)}">${esc(task.label)}</span>
-                            <span class="ag-bg-time hk-note hk-figures" data-live-elapsed="${task.startedAt}">${esc(fmtElapsed(now - task.startedAt))}</span>
-                            <button type="button" class="ag-bg-stop-btn" data-stop-bg="${esc(task.id)}" title="Stop background ${esc(g.singular)}">Stop</button>
-                        </div>
-                    `;
-                }
                 const popId = `${paneId}-bg-${g.key}-pop`;
-                const first = g.items[0];
+                const countText = `${g.items.length} ${g.items.length === 1 ? g.singular : g.plural}`;
                 return `
-                    <button type="button" class="ag-bg-pill ag-bg-pill-group" data-bg-kind="${esc(g.key)}" data-menu="${esc(popId)}" title="View and stop running ${esc(g.plural)}">
+                    <button type="button" class="ag-bg-pill ag-bg-pill-group" data-bg-kind="${esc(g.key)}" data-menu="${esc(popId)}" title="View and stop running ${esc(countText)}">
                         <span class="ag-bg-pulse" aria-hidden="true"></span>
-                        <span class="ag-bg-count hk-figures">${g.items.length} ${esc(g.plural)}</span>
-                        <span class="ag-bg-sep">·</span>
-                        <span class="ag-bg-cmd ag-mono">${esc(first.label)}</span>
+                        <span class="ag-bg-count hk-figures">${esc(countText)}</span>
                         ${iconSvg('opens-here')}
                     </button>
                 `;
@@ -1301,14 +1472,12 @@ function renderInspectorCard(cardId, ctx) {
                         <button
                             type="button"
                             class="ag-insp-file-row"
-                            data-jump-diff="${esc(ids[0])}"
-                            data-jump-file="${esc(f.file)}"
-                            data-jump-diffs="${esc(ids.join(','))}"
-                            title="${multi ? `Jump between ${ids.length} diffs in ${esc(f.file)}` : `Jump to diff: ${esc(f.file)}`}"
+                            data-review-file="${esc(f.file)}"
+                            title="Review diff: ${esc(f.file)}${multi ? ` (${ids.length} edits)` : ''}"
                         >
                             <span class="ag-mono ag-truncate">${esc(f.file.split('/').pop())}</span>
                             <span class="ag-insp-file-end hk-figures">
-                                ${multi ? `<span class="ag-insp-file-edits" aria-label="${ids.length} diffs">×${ids.length}</span>` : ''}
+                                ${multi ? `<span class="ag-insp-file-edits" aria-label="${ids.length} edits">×${ids.length}</span>` : ''}
                                 <span class="ag-diff-stats"><span class="ag-good-text">+${f.added}</span> <span class="ag-danger-text">−${f.removed}</span></span>
                             </span>
                         </button>
@@ -1338,16 +1507,20 @@ function renderInspectorCard(cardId, ctx) {
             ${bgCount ? `
                 <div class="ag-insp-bg">
                     <div class="ag-insp-subhead">Background work</div>
-                    ${session.backgroundTasks.map(t => `
-                        <div class="ag-insp-bg-item">
-                            <span class="ag-bg-pulse" aria-hidden="true"></span>
-                            <div class="ag-insp-bg-info">
-                                <span class="ag-mono ag-truncate" title="${esc(t.label)}">${esc(t.label)}</span>
-                                <span class="hk-note hk-figures" data-live-elapsed="${t.startedAt}">${esc(fmtElapsed(now - t.startedAt))}</span>
+                    ${session.backgroundTasks.map(t => {
+                        const subCardId = resolveSubagentCardId(session, t);
+                        return `
+                            <div class="ag-insp-bg-item">
+                                <span class="ag-bg-pulse" aria-hidden="true"></span>
+                                <div class="ag-insp-bg-info">
+                                    <span class="ag-mono ag-truncate" title="${esc(t.label)}">${esc(t.label)}</span>
+                                    <span class="hk-note hk-figures" data-live-elapsed="${t.startedAt}">${esc(fmtElapsed(now - t.startedAt))}</span>
+                                </div>
+                                ${subCardId ? `<button type="button" class="ag-insp-mini-btn" data-jump-subagent="${esc(subCardId)}" title="Jump to subagent card">Show</button>` : ''}
+                                <button type="button" class="ag-insp-mini-btn danger" data-stop-bg="${esc(t.id)}">Stop</button>
                             </div>
-                            <button type="button" class="ag-insp-mini-btn danger" data-stop-bg="${esc(t.id)}">Stop</button>
-                        </div>
-                    `).join('')}
+                        `;
+                    }).join('')}
                 </div>
             ` : (!plan ? `<p class="hk-note ag-insp-muted">No active plan or background tasks.</p>` : '')}
         `;
@@ -1867,29 +2040,7 @@ function renderDiffItem(item, transcript) {
     const showAll = isExpanded || item.lines.length <= 12;
     const shownLines = showAll ? item.lines : item.lines.slice(0, 12);
     const rawDiff = item.lines.join('\n');
-
-    let oldLn = 1;
-    let newLn = 1;
-    const formattedLines = shownLines.map(line => {
-        const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-        if (hunk) {
-            oldLn = Number(hunk[1]);
-            newLn = Number(hunk[2]);
-            return `<span class="ag-diff-line hunk"><span class="ag-diff-ln" aria-hidden="true">··</span>${esc(line)}</span>`;
-        }
-        if (line.startsWith('+')) {
-            const ln = String(newLn++).padStart(3, ' ');
-            return `<span class="ag-diff-line add"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
-        }
-        if (line.startsWith('-')) {
-            const ln = String(oldLn++).padStart(3, ' ');
-            return `<span class="ag-diff-line del"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
-        }
-        const ln = String(newLn).padStart(3, ' ');
-        oldLn++;
-        newLn++;
-        return `<span class="ag-diff-line "><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
-    }).join('\n');
+    const formattedLines = formatDiffLinesHtml(shownLines);
 
     return `
         <div class="ag-diff-card" data-diff-card="${esc(item.id)}">
@@ -1981,7 +2132,7 @@ function renderSingleWorkItem(item, transcript) {
     if (item.kind === 'subagent') {
         const open = isRaw || expandedItems.has(item.id);
         return `
-            <div class="ag-fold ag-fold-subagent ${open ? 'open' : ''}">
+            <div class="ag-fold ag-fold-subagent ${open ? 'open' : ''}" data-subagent-card="${esc(item.id)}">
                 <button type="button" class="ag-fold-line" data-toggle-item="${esc(item.id)}" aria-expanded="${open}">
                     <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
                     <span class="ag-tool-name">Subagent · ${esc(item.role)}</span>
@@ -2871,47 +3022,81 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             return;
         }
 
-        const jumpDiffBtn = e.target.closest('[data-jump-diff]');
-        if (jumpDiffBtn) {
-            const ids = (jumpDiffBtn.dataset.jumpDiffs || jumpDiffBtn.dataset.jumpDiff || '').split(',').filter(Boolean);
-            let diffId = jumpDiffBtn.dataset.jumpDiff;
-            if (ids.length > 1) {
-                const cycleKey = `${paneId}:${jumpDiffBtn.dataset.jumpFile || ids[0]}`;
-                const prevIdx = fileDiffCycleByPane.has(cycleKey) ? fileDiffCycleByPane.get(cycleKey) : -1;
-                const nextIdx = (prevIdx + 1) % ids.length;
-                fileDiffCycleByPane.set(cycleKey, nextIdx);
-                diffId = ids[nextIdx];
-            }
-            const streamEl = host.querySelector('[data-stream]');
-            let card = host.querySelector(`[data-diff-card="${CSS.escape(diffId)}"]`);
-            if (!card) {
-                // If folded inside Clean mode, unfold its group first.
-                expandedDiffs.add(diffId);
-                for (const el of host.querySelectorAll('[data-toggle-group]')) {
-                    expandedGroups.add(el.dataset.toggleGroup);
-                }
-                store.update(() => {});
-                requestAnimationFrame(() => {
-                    const retry = host.querySelector(`[data-diff-card="${CSS.escape(diffId)}"]`);
-                    if (retry) {
-                        retry.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        retry.classList.remove('is-jump-target');
-                        void retry.offsetWidth;
-                        retry.classList.add('is-jump-target');
-                        setTimeout(() => retry.classList.remove('is-jump-target'), 950);
-                    }
-                });
-                return;
-            }
-            if (streamEl && card) {
-                for (const other of host.querySelectorAll('.ag-diff-card.is-jump-target')) {
+        const jumpToStreamCard = (selector, onExpand) => {
+            const getLiveHost = () => (
+                host.isConnected
+                    ? host
+                    : (host.ownerDocument.querySelector(`[data-pane-root="${CSS.escape(paneId)}"]`) ?? host)
+            );
+            const flash = (live, el) => {
+                const streamEl = live.querySelector('[data-stream]');
+                for (const other of live.querySelectorAll('.is-jump-target')) {
                     other.classList.remove('is-jump-target');
                 }
-                const targetTop = streamEl.scrollTop + (card.getBoundingClientRect().top - streamEl.getBoundingClientRect().top) - 20;
-                streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-                void card.offsetWidth;
-                card.classList.add('is-jump-target');
-                setTimeout(() => card.classList.remove('is-jump-target'), 950);
+                if (streamEl) {
+                    const targetTop = streamEl.scrollTop + (el.getBoundingClientRect().top - streamEl.getBoundingClientRect().top) - 20;
+                    streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+                } else {
+                    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                void el.offsetWidth;
+                el.classList.add('is-jump-target');
+                setTimeout(() => el.classList.remove('is-jump-target'), 950);
+            };
+            const liveNow = getLiveHost();
+            const card = liveNow.querySelector(selector);
+            if (card) {
+                flash(liveNow, card);
+                return;
+            }
+            onExpand?.();
+            for (const el of liveNow.querySelectorAll('[data-toggle-group]')) {
+                expandedGroups.add(el.dataset.toggleGroup);
+            }
+            store.update(() => {});
+            requestAnimationFrame(() => {
+                const liveAfter = getLiveHost();
+                const retry = liveAfter.querySelector(selector);
+                if (retry) flash(liveAfter, retry);
+            });
+        };
+
+        const reviewFileBtn = e.target.closest('[data-review-file]');
+        if (reviewFileBtn) {
+            const file = reviewFileBtn.dataset.reviewFile;
+            const curSess = store.get().sessions.find(x => x.id === session.id) ?? session;
+            openDiffReviewDialog(host.ownerDocument, curSess, file, diffId => {
+                if (!diffId) return;
+                jumpToStreamCard(`[data-diff-card="${CSS.escape(diffId)}"]`, () => expandedDiffs.add(diffId));
+            });
+            return;
+        }
+
+        const jumpDiffBtn = e.target.closest('[data-jump-diff]');
+        if (jumpDiffBtn) {
+            const diffId = jumpDiffBtn.dataset.jumpDiff;
+            if (diffId) {
+                jumpToStreamCard(`[data-diff-card="${CSS.escape(diffId)}"]`, () => expandedDiffs.add(diffId));
+            }
+            return;
+        }
+
+        const jumpSubBtn = e.target.closest('[data-jump-subagent]');
+        if (jumpSubBtn) {
+            const subId = jumpSubBtn.dataset.jumpSubagent;
+            const pop = jumpSubBtn.closest('hk-popover');
+            if (pop) close(pop, 'pick');
+            if (subId) {
+                const alreadyOpen = expandedItems.has(subId);
+                expandedItems.add(subId);
+                const sel = `[data-subagent-card="${CSS.escape(subId)}"]`;
+                const existing = host.querySelector(sel);
+                if (existing && !alreadyOpen && !existing.classList.contains('open')) {
+                    store.update(() => {});
+                    requestAnimationFrame(() => jumpToStreamCard(sel));
+                } else {
+                    jumpToStreamCard(sel, () => expandedItems.add(subId));
+                }
             }
             return;
         }

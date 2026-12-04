@@ -382,10 +382,15 @@ export function dropSessionOnPane(root, targetPaneId, sessionId, zone, opts = {}
 
 /**
  * Places a session not currently tiled into the workspace without explicit pane focus:
- * empty canvas -> full screen; empty slot -> fills it; eligible half/full pane -> splits it.
- * When all 4 corners are occupied, leaves layout unchanged with action 'full'.
+ * - Empty canvas -> full screen.
+ * - Empty slot -> fills the first empty slot.
+ * - Single pane (when `split` is false) -> switches that pane in place (1-click, no resizing).
+ * - Multi-pane with all slots occupied (when `split` is false) -> leaves layout untouched
+ *   ('busy' when < 4 panes, 'full' when 4 panes).
+ * - When `split` is true (e.g. Ctrl+Click, context menu "Open in split", or dock-back) ->
+ *   auto-splits an eligible pane (tagged `autoCreatedFor` so hiding restores the sibling's size).
  */
-function placeNewSession(root, sessionId) {
+function placeNewSession(root, sessionId, { split = false } = {}) {
     if (!root) {
         const pane = makePane(sessionId);
         return { layout: pane, paneId: pane.id, action: 'opened' };
@@ -400,44 +405,61 @@ function placeNewSession(root, sessionId) {
         };
     }
 
-    const occupied = listOccupiedPanes(root);
-    for (let i = occupied.length - 1; i >= 0; i--) {
-        const candidate = occupied[i];
-        const allowed = allowedSplitZones(root, candidate.id);
-        if (allowed.length) {
-            const preferred = allowed.includes('right') ? 'right'
-                : allowed.includes('bottom') ? 'bottom'
-                : allowed[0];
-            const res = dropSessionOnPane(root, candidate.id, sessionId, preferred, { autoCreated: true });
-            return { layout: res.layout, paneId: res.paneId, action: 'split' };
-        }
+    if (!split && countPanes(root) === 1) {
+        const single = listPanes(root)[0];
+        return {
+            layout: replaceNode(root, single.id, { ...single, sessionId }),
+            paneId: single.id,
+            action: 'switched',
+        };
     }
 
-    return { layout: root, paneId: null, action: 'full' };
+    if (split) {
+        const occupied = listOccupiedPanes(root);
+        for (let i = occupied.length - 1; i >= 0; i--) {
+            const candidate = occupied[i];
+            const allowed = allowedSplitZones(root, candidate.id);
+            if (allowed.length) {
+                const preferred = allowed.includes('right') ? 'right'
+                    : allowed.includes('bottom') ? 'bottom'
+                    : allowed[0];
+                const res = dropSessionOnPane(root, candidate.id, sessionId, preferred, { autoCreated: true });
+                return { layout: res.layout, paneId: res.paneId, action: 'split' };
+            }
+        }
+        return { layout: root, paneId: null, action: 'full' };
+    }
+
+    return {
+        layout: root,
+        paneId: null,
+        action: countPanes(root) >= MAX_PANES ? 'full' : 'busy',
+    };
 }
 
 /**
  * Handles clicking a session row in the Sessions list (no explicit pane focus):
- * - Already open -> hides its pane (clearing its slot, or empty canvas if it was the last one).
- * - Not open -> opens full screen, fills the first empty slot, or splits an eligible pane.
+ * - Already open -> keeps it open and returns 'already-open' so the UI pulses its pane.
+ * - Not open -> switches in 1-pane mode, fills an empty slot in multi-pane mode, or leaves
+ *   occupied multi-pane layouts steady (unless `split: true` via Ctrl+Click / "Open in split").
  */
-export function clickSessionInList(root, sessionId) {
+export function clickSessionInList(root, sessionId, opts = {}) {
     const existing = findPaneBySession(root, sessionId);
     if (existing) {
         return {
-            layout: clearPaneSession(root, existing.id),
-            paneId: null,
-            action: 'hidden',
+            layout: root,
+            paneId: existing.id,
+            action: 'already-open',
         };
     }
-    return placeNewSession(root, sessionId);
+    return placeNewSession(root, sessionId, opts);
 }
 
-/** Opens a session from outside the list (e.g. Quick Jump or dock-back); never hides an open one. */
-export function openSessionInLayout(root, sessionId) {
+/** Opens a session from outside the list (e.g. Quick Jump, fork, or dock-back). */
+export function openSessionInLayout(root, sessionId, opts = {}) {
     const existing = findPaneBySession(root, sessionId);
     if (existing) return { layout: root, paneId: existing.id, action: 'already-open' };
-    return placeNewSession(root, sessionId);
+    return placeNewSession(root, sessionId, opts);
 }
 
 /**

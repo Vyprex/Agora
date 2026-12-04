@@ -114,6 +114,7 @@ function mountShell(appEl, store, actions) {
                         <div class="ag-shortcut-row"><span>Two columns</span><kbd class="ag-kbd">Alt+2</kbd></div>
                         <div class="ag-shortcut-row"><span>Two rows</span><kbd class="ag-kbd">Alt+3</kbd></div>
                         <div class="ag-shortcut-row"><span>2×2 grid</span><kbd class="ag-kbd">Alt+4</kbd></div>
+                        <div class="ag-shortcut-row"><span>Open session in split</span><kbd class="ag-kbd">Ctrl+Click</kbd></div>
                     </div>
                     <div class="ag-shortcuts-group">
                         <div class="ag-shortcuts-head">Active session &amp; list</div>

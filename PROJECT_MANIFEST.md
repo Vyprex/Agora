@@ -221,23 +221,27 @@ app alone leaves the prototype behind for good.
   `ui/screens/sessions.js`, `ui/reorder.js`, `ui/popout.html`, `ui/popout.js`, `ui/agora.css`):
   strict 2×2 (`/4`) spatial binary split tree with `Alt+1..4` layout presets (full, halves, and
   corners only — at most one row split and one column split per path; `2×2` grid inner splitters
-  lock together into a single aligned crosshair during drag and resize; auto-splits created by
-  clicking in the Sessions drawer collapse back to restore the sibling's prior size when hidden,
-  while deliberately dragged/resized layouts leave an empty slot so siblings stay steady,
-  returning to the empty canvas with *New session* only when the last session closes; no explicit
-  pane focus — clicking a drawer row toggles a session open into an empty slot/split or hides it,
-  dragging onto a pane replaces/swaps, clamped draggable dividers with quiet-when-default
+  lock together into a single aligned crosshair during drag and resize; auto-splits created via
+  `Ctrl+Click` / *Open in split* in the Sessions drawer collapse back to restore the sibling's
+  prior size when hidden, while deliberately dragged/resized layouts leave an empty slot so
+  siblings stay steady, returning to the empty canvas with *New session* only when the last session
+  closes; no explicit pane focus — clicking a drawer row switches the active session in 1-pane
+  mode, fills an empty slot in multi-pane mode, pulses an already-open pane, and leaves occupied
+  multi-pane layouts steady (use `Ctrl+Click`, *Open in split*, or drag onto a pane/edge to split
+  or replace), clamped draggable dividers with quiet-when-default
   double-click equalize, maximize/restore beside hide), resizable (220–420 px, quiet-when-default
   double-click reset to 276 px) smooth-sliding live Sessions drawer with collapse button left of
-  "Sessions" in the drawer header and left-edge middle proximity reveal button (revealed by pointer
-  proximity or keyboard `:focus-visible`, showing a subtle attention dot when collapsed; `Ctrl+B`
+  "Sessions" in the drawer header and left-edge middle proximity reveal button (revealed within
+  `56 px` horizontally and `±72 px` vertically of the button, or keyboard `:focus-visible`, showing
+  a subtle attention dot when collapsed; `Ctrl+B`
   still toggles), CLI filter with per-CLI live counts (`.hk-count`), `By status` / `By project`
   grouping, `Pinned` and custom sections, smooth pointer-driven lifted floating-card FLIP reorder
   (pointer-position hit-testing against untransformed layout midpoints) with clean recessed
   placeholders (preserving seamless cursor-following drag-out to the 2×2 canvas) and `Shift+↑/↓`
   keyboard reorder with focus restoration, Customize view popover (grouping, density, reading
   width, layouts, new section, shortcuts), right-click / `⋮` context menus across session rows
-  (inline rename, pin, unread, `Section` flyout submenu, pop-out/dock, fork, end) and drawer group
+  (switch/open/hide, open in split, inline rename, pin, unread, `Section` flyout submenu,
+  pop-out/dock, fork, end) and drawer group
   headers (inline section rename, collapse/expand, reorder, new/delete section), clean `2×2 grid`
   hairline drop blueprint, and standalone synchronized pop-out windows.
 - **Session view, Inspector, Markdown renderer, Find & jump rail** (`ui/session-view.js`,
@@ -251,11 +255,13 @@ app alone leaves the prototype behind for good.
   (220–420 px left-edge handle, quiet-when-default double-click reset to 288 px, shared across
   panes), smoothly animated collapsible (`inert` wrapper matching the drawer) and pointer-FLIP
   lifted-card (pointer-position hit-testing against untransformed layout midpoints) / `Shift+↑/↓`
-  reorderable right Session Inspector (Environment, Context, Session stats, Changed files with
-  repeat-click diff cycling across all edits to a file, Plan & background; docked on wide panes
+  reorderable right Session Inspector (Environment, Context, Session stats, Changed files opening
+  a Diff review dialog with file tabs, combined net diff + per-edit switches, Wrap, Copy, and
+  *Show in chat* jump, Plan & background; docked on wide panes
   and slide-over with fading backdrop on narrow panes, plus Full Context Overview dialog),
-  kind-grouped background-work pill bar (2+ tasks of the same kind collapse into a popover with
-  per-task Stop while distinct kinds stay separate pills), safe Markdown renderer with
+  uniform clickable count-only background-work pill bar grouped by kind (each pill shows only
+  pulse dot + count/kind and opens a popover with task labels, live timers, **Show** jump for
+  subagent cards, and per-task **Stop**), safe Markdown renderer with
   syntax-highlighted copyable/wrappable code blocks, conversation stream aligned to the composer
   via measured scrollbar-gutter padding (`--ag-sb-w`) with grouped exploratory tool timelines, diff
   line numbers, per-turn changed-files pills, Claude-Code-style user-prompt rewind (reverts before

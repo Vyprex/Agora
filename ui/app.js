@@ -38,6 +38,18 @@ const LAYOUT_LABELS = {
     '4-grid': '2×2 grid',
 };
 
+function flashPane(paneId) {
+    if (!paneId) return;
+    requestAnimationFrame(() => {
+        const el = appEl.querySelector(`.ag-pane[data-pane-id="${CSS.escape(paneId)}"]`);
+        if (!el) return;
+        el.classList.remove('is-focus-flash');
+        void el.offsetWidth;
+        el.classList.add('is-focus-flash');
+        setTimeout(() => el.classList.remove('is-focus-flash'), 800);
+    });
+}
+
 function isTypingTarget(el) {
     if (!el) return false;
     const tag = el.tagName;
@@ -105,7 +117,7 @@ const actions = {
     notePaneInteraction(paneId) {
         lastInteractedPaneId = paneId;
     },
-    clickSession(sessionId) {
+    clickSession(sessionId, { split = false } = {}) {
         const existingWin = popoutWindows.get(sessionId);
         if (existingWin && !existingWin.closed) {
             existingWin.focus();
@@ -113,24 +125,50 @@ const actions = {
         }
         stepTo('#sessions');
         let actionTaken = null;
+        let targetPaneId = null;
         store.update(s => {
             s.ui.route = 'sessions';
-            s.ui.maximizedPaneId = null;
-            const res = clickSessionInList(s.ui.layout, sessionId);
+            const res = clickSessionInList(s.ui.layout, sessionId, { split });
+            if (res.action === 'already-open') {
+                if (s.ui.maximizedPaneId && s.ui.maximizedPaneId !== res.paneId) {
+                    s.ui.maximizedPaneId = null;
+                }
+            } else if (res.action !== 'busy' && res.action !== 'full') {
+                s.ui.maximizedPaneId = null;
+            }
             s.ui.layout = res.layout;
-            if (res.paneId) lastInteractedPaneId = res.paneId;
-            if (res.action !== 'hidden') {
+            if (res.paneId) {
+                lastInteractedPaneId = res.paneId;
+                targetPaneId = res.paneId;
+            }
+            if (res.action !== 'busy' && res.action !== 'full') {
                 const sess = s.sessions.find(x => x.id === sessionId);
                 if (sess) sess.unread = false;
             }
             actionTaken = res.action;
         });
-        if (actionTaken === 'hidden') {
-            say('Session hidden — still running in the Sessions list');
+        if (actionTaken === 'already-open') {
+            flashPane(targetPaneId);
+        } else if (actionTaken === 'busy') {
+            say('All panes are in use — drag onto a pane to replace it, hide one, or Ctrl+Click to split');
         } else if (actionTaken === 'full') {
             say('Workspace is full (4 panes) — drag onto a pane to replace it, or hide one first');
         }
         settle(0);
+    },
+    hideSession(sessionId) {
+        let hid = false;
+        store.update(s => {
+            const next = removeSessionFromLayout(s.ui.layout, sessionId);
+            if (next !== s.ui.layout) {
+                s.ui.layout = next;
+                if (s.ui.maximizedPaneId && !findPaneById(s.ui.layout, s.ui.maximizedPaneId)) {
+                    s.ui.maximizedPaneId = null;
+                }
+                hid = true;
+            }
+        });
+        if (hid) say('Session hidden — still running in the Sessions list');
     },
     openSession(sessionId) {
         const existingWin = popoutWindows.get(sessionId);
@@ -140,17 +178,33 @@ const actions = {
         }
         stepTo('#sessions');
         let actionTaken = null;
+        let targetPaneId = null;
         store.update(s => {
             s.ui.route = 'sessions';
-            s.ui.maximizedPaneId = null;
             const res = openSessionInLayout(s.ui.layout, sessionId);
+            if (res.action === 'already-open') {
+                if (s.ui.maximizedPaneId && s.ui.maximizedPaneId !== res.paneId) {
+                    s.ui.maximizedPaneId = null;
+                }
+            } else if (res.action !== 'busy' && res.action !== 'full') {
+                s.ui.maximizedPaneId = null;
+            }
             s.ui.layout = res.layout;
-            if (res.paneId) lastInteractedPaneId = res.paneId;
-            const sess = s.sessions.find(x => x.id === sessionId);
-            if (sess) sess.unread = false;
+            if (res.paneId) {
+                lastInteractedPaneId = res.paneId;
+                targetPaneId = res.paneId;
+            }
+            if (res.action !== 'busy' && res.action !== 'full') {
+                const sess = s.sessions.find(x => x.id === sessionId);
+                if (sess) sess.unread = false;
+            }
             actionTaken = res.action;
         });
-        if (actionTaken === 'full') {
+        if (actionTaken === 'already-open') {
+            flashPane(targetPaneId);
+        } else if (actionTaken === 'busy') {
+            say('All panes are in use — drag onto a pane to replace it, hide one, or Ctrl+Click to split');
+        } else if (actionTaken === 'full') {
             say('Workspace is full (4 panes) — drag onto a pane to replace it, or hide one first');
         }
         settle(0);
@@ -298,7 +352,7 @@ const actions = {
             }
             s.sessions.splice(idx + 1, 0, copy);
             s.ui.maximizedPaneId = null;
-            const res = openSessionInLayout(s.ui.layout, newId);
+            const res = openSessionInLayout(s.ui.layout, newId, { split: true });
             s.ui.layout = res.layout;
             if (res.paneId) lastInteractedPaneId = res.paneId;
         });
@@ -416,7 +470,7 @@ const actions = {
         let actionTaken = null;
         store.update(s => {
             s.ui.poppedOutIds = s.ui.poppedOutIds.filter(id => id !== sessionId);
-            const res = openSessionInLayout(s.ui.layout, sessionId);
+            const res = openSessionInLayout(s.ui.layout, sessionId, { split: true });
             s.ui.layout = res.layout;
             if (res.paneId) lastInteractedPaneId = res.paneId;
             actionTaken = res.action;

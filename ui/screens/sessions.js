@@ -732,7 +732,7 @@ function wireDrawerEvents(container, store, actions, groups) {
 
         row.addEventListener('click', e => {
             if (e.target.closest('input, button')) return;
-            actions.clickSession(sid);
+            actions.clickSession(sid, { split: e.ctrlKey || e.metaKey });
         });
 
         row.addEventListener('contextmenu', e => {
@@ -770,7 +770,7 @@ function wireDrawerEvents(container, store, actions, groups) {
             }
             if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                actions.clickSession(sid);
+                actions.clickSession(sid, { split: e.ctrlKey || e.metaKey });
             }
         });
     }
@@ -1315,15 +1315,20 @@ function wireEdgeDrawerReveal(container, store, actions) {
 
     btn.addEventListener('click', () => actions.toggleDrawer());
 
-    const PROXIMITY_PX = 56;
+    const PROXIMITY_X = 56;
+    const PROXIMITY_Y = 72;
     ws.addEventListener('pointermove', ev => {
         if (store.get().ui.drawerOpen) {
             zone.classList.remove('is-near');
             return;
         }
         const rect = ws.getBoundingClientRect();
-        const nearLeft = (ev.clientX - rect.left) <= PROXIMITY_PX;
-        zone.classList.toggle('is-near', nearLeft);
+        const zoneRect = zone.getBoundingClientRect();
+        const centerY = zoneRect.height > 0 ? zoneRect.top + zoneRect.height / 2 : rect.top + rect.height / 2;
+        const dx = ev.clientX - rect.left;
+        const nearX = dx >= -4 && dx <= PROXIMITY_X;
+        const nearY = Math.abs(ev.clientY - centerY) <= PROXIMITY_Y;
+        zone.classList.toggle('is-near', nearX && nearY);
     }, { passive: true });
 
     ws.addEventListener('pointerleave', () => {
@@ -1552,17 +1557,26 @@ function openRowContextMenu(sessionId, where, opener, container, store, actions)
     if (!session) return;
 
     const cli = state.clis[session.cli];
-    const isTiled = tiledSessionIds(state.ui.layout).has(sessionId);
+    const tiledIds = tiledSessionIds(state.ui.layout);
+    const isTiled = tiledIds.has(sessionId);
     const isPopped = state.ui.poppedOutIds.includes(sessionId);
+    const canSplitIn = !isTiled && !isPopped && tiledIds.size >= 1 && tiledIds.size < 4;
     const sections = Array.isArray(state.ui.customSections) ? state.ui.customSections : [];
     const curSecName = sections.find(sec => sec.id === session.sectionId)?.name ?? 'None';
 
     menu.setAttribute('aria-label', `Actions for ${session.title}`);
     menu.innerHTML = `
-        <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-ctx="toggle-open">
+        <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-ctx="${isTiled ? 'hide' : 'open'}">
             ${iconSvg(isTiled ? 'close' : 'opens-screen')}
-            <span>${isPopped ? 'Focus pop-out window' : isTiled ? 'Hide from workspace' : 'Open in workspace'}</span>
+            <span>${isPopped ? 'Focus pop-out window' : isTiled ? 'Hide from workspace' : tiledIds.size === 1 ? 'Switch to session' : 'Open in workspace'}</span>
         </button>
+        ${canSplitIn ? `
+            <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-ctx="split">
+                ${iconSvg('add')}
+                <span>Open in split</span>
+                <kbd class="ag-kbd ag-push-end">Ctrl+Click</kbd>
+            </button>
+        ` : ''}
         <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-ctx="rename">
             ${iconSvg('edit')}
             <span>Rename</span>
@@ -1699,7 +1713,9 @@ function openRowContextMenu(sessionId, where, opener, container, store, actions)
         if (!item) return;
         const act = item.dataset.ctx;
         close(menu, 'pick');
-        if (act === 'toggle-open') actions.clickSession(sessionId);
+        if (act === 'hide') actions.hideSession(sessionId);
+        else if (act === 'open') actions.clickSession(sessionId);
+        else if (act === 'split') actions.clickSession(sessionId, { split: true });
         else if (act === 'rename') startDrawerInlineRename(container, sessionId, store, actions);
         else if (act === 'pin') actions.togglePinSession(sessionId);
         else if (act === 'unread') actions.toggleUnreadSession(sessionId);
