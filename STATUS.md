@@ -2,15 +2,15 @@
 
 ## Now
 
-**Round:** Part 1 — Screen 1 (owner checked pass-2: items 1, 2, 4 confirmed; 2 tiny Screen 1 tweaks proposed before final Screen 1 sign-off).
-**Build:** none yet (part 2); prototype live via tray icon on `http://127.0.0.1:5179/index.html`, checks green (`tokens.mjs` 60/60, `align.mjs` 268/268 with 0 off, headless Chrome 11/11 with 0 errors).
-**Done this session:** Verified pass-2 Screen 1 refinements (`917d1ab`) with owner in the browser: (1) Wrap button in `Session cookie rotation and replay guard` confirmed; (2) drawer reveal `±72 px` Y-proximity confirmed; (3) Diff review dialog liked except `.ag-diff-dlg-toolbar` wraps awkwardly onto multiple lines when paths/controls are long — proposed splitting it into two clean non-wrapping rows (Row 1: truncated path + `+N −M` + `Path`/`Copy`; Row 2: `Combined`/`Edit 1..N` left, `Show in chat`/`Wrap` right); (4) uniform count-only background pills + subagent popover confirmed for now (owner noted wanting richer live subagent work inspection later); (5) session-list click Model #1 confirmed, with owner asking about making clicks on an already-open session hide it when in multi-pane mode (2–4 panes) while keeping 1-pane mode steady — endorsed (enables 2-click drawer swapping via hide → empty slot → click new session).
-**In flight:** None (clean working tree after handover commit & push).
+**Round:** Part 1 — Screen 1 (pass-3 polish ready for final Screen 1 sign-off).
+**Build:** none yet (part 2); prototype live via tray icon on `http://127.0.0.1:5179/index.html`, checks green (`tokens.mjs` 60/60, `align.mjs` 268/268 with 0 off on main screen and 328/328, 295/295, 326/326 with 0 off inside Diff review dialog, headless Chrome 17/17 with 0 errors).
+**Done this session:** Applied the two Screen 1 polish tweaks: (1) split `.ag-diff-dlg-toolbar` in `ui/session-view.js` & `ui/agora.css` into two non-wrapping rows separated by a hairline (Row 1: truncated path + monospace `+N −M` stats + `Path`/`Copy`; Row 2: `Combined`/`Edit 1..N` or `1 edit · time` left, `Show in chat`/`Wrap` right), fixing a 1 px font-metric offset on `.ag-diff-stats` beside monospace filenames; (2) updated `clickSessionInList` in `ui/workspace.js` & `clickSession`/`hideSession` in `ui/app.js` so plain-clicking an already-open session in multi-pane mode (`countOccupiedPanes >= 2`) hides it (leaving an empty slot for deliberate layouts or collapsing an auto-split, enabling 2-click drawer swapping) while 1-pane mode and sole-occupied splits keep the session open and pulse it; logged live subagent work inspection from the background popover in `STATUS.md § Next` (*Later*) and updated `PROJECT_MANIFEST.md`.
+**In flight:** None (clean working tree after commit & push).
 **Left on disk:** Detached prototype server tray icon (`Agora prototype :5179`) serving `http://127.0.0.1:5179/index.html`.
-**Exact next step:** On owner's "go" after `/clear`, apply the two small Screen 1 polish tweaks: (1) split `.ag-diff-dlg-toolbar` in `ui/session-view.js` & `ui/agora.css` into two tidy rows so long paths never wrap raggedly; (2) update `clickSessionInList` in `ui/workspace.js` & `ui/app.js` so clicking an already-open session in multi-pane mode (`countOccupiedPanes >= 2`) hides it (via `clearPaneSession`, leaving an empty slot or collapsing an auto-split) while 1-pane mode keeps it open and flashes; also log "inspect live subagent work from background popover" in `STATUS.md § Next` for a later part. Then verify (`tokens.mjs`, `align.mjs`, headless Chrome), commit & push, and hand over for final Screen 1 sign-off.
+**Exact next step:** Wait for owner's browser check of the two Screen 1 tweaks and final Screen 1 sign-off; on sign-off, record Screen 1 in `STATUS.md § Done` and ask which screen to prototype next.
 **Not yet confirmed by the owner:**
-1. Go-ahead on the 2-row Diff review toolbar and multi-pane click-to-hide tweak; then final Screen 1 sign-off.
-**Waiting on the owner:** `/clear` and "go" (or adjustments) on the two small Screen 1 tweaks.
+1. Two-row Diff review toolbar (multi-edit, single-edit, and narrow/long-path views) and multi-pane click-to-hide / 2-click drawer swap; final Screen 1 sign-off.
+**Waiting on the owner:** Browser check on `http://127.0.0.1:5179/index.html` and final Screen 1 sign-off.
 **Part 1 in `agy`:** Playwright reach check is provisional until Claude in `house-style` reruns it.
 **Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header, Top bar drawer toggle (`After nav`), blue drop-insertion lines, visible Inspector `↑/↓` card buttons, per-session transcript controls in Title menu, side-by-side in-pane diff review tab, auto-splitting on plain drawer click.
 **Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav`, `2×2 grid`, `/4` cap, no pane focus, Find in header & accounts-only tray settled):
@@ -1033,7 +1033,7 @@ the tray amber.
 
 ### Later
 
-Each its own part: API keys and budgets; a second CLI family (Codex); other systems.
+Each its own part: API keys and budgets; a second CLI family (Codex); other systems; inspect live subagent work from the background-work popover (richer live subagent stream/tool inspection beyond the jump-to-card link).
 
 ---
 

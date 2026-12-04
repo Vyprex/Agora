@@ -630,24 +630,32 @@ function openDiffReviewDialog(doc, session, initialFile, onShowInChat) {
                 ` : ''}
 
                 <div class="ag-diff-dlg-toolbar">
-                    <span class="ag-mono ag-truncate" title="${esc(currentFile)}">${esc(currentFile)}</span>
-                    <span class="hk-figures ag-diff-stats">
-                        <span class="ag-good-text">+${shownAdded}</span>
-                        <span class="ag-danger-text">−${shownRemoved}</span>
-                    </span>
-                    ${multiEdits ? `
-                        <div class="ag-diff-mode-tabs" role="group" aria-label="Diff view">
-                            <button type="button" class="ag-micro-pill ${mode === 'combined' ? 'is-active' : ''}" aria-pressed="${mode === 'combined'}" data-diff-mode="combined">Combined</button>
-                            ${edits.map((ed, idx) => `
-                                <button type="button" class="ag-micro-pill ${mode === idx ? 'is-active' : ''}" aria-pressed="${mode === idx}" data-diff-mode="${idx}" title="Edit ${idx + 1} at ${esc(fmtClock(ed.time))}">Edit ${idx + 1}</button>
-                            `).join('')}
+                    <div class="ag-diff-dlg-row">
+                        <div class="ag-diff-dlg-file">
+                            <span class="ag-mono ag-truncate ag-diff-dlg-path" title="${esc(currentFile)}">${esc(currentFile)}</span>
+                            <span class="hk-figures ag-diff-stats">
+                                <span class="ag-good-text">+${shownAdded}</span>
+                                <span class="ag-danger-text">−${shownRemoved}</span>
+                            </span>
                         </div>
-                    ` : ''}
-                    <div class="ag-diff-dlg-actions ag-push-end">
-                        ${chatTargetId ? `<button type="button" class="ag-micro-pill" data-diff-show-chat="${esc(chatTargetId)}" title="Jump to this diff in the conversation">Show in chat</button>` : ''}
-                        <button type="button" class="ag-micro-pill ${wrapped ? 'is-active' : ''}" aria-pressed="${wrapped}" data-diff-wrap title="Toggle line wrap">Wrap</button>
-                        <button type="button" class="ag-micro-pill" data-diff-copy="${esc(currentFile)}" title="Copy file path">Path</button>
-                        <button type="button" class="ag-micro-pill" data-diff-copy="${esc(rawDiff)}" title="Copy diff">Copy</button>
+                        <div class="ag-diff-dlg-actions">
+                            <button type="button" class="ag-micro-pill" data-diff-copy="${esc(currentFile)}" title="Copy file path">Path</button>
+                            <button type="button" class="ag-micro-pill" data-diff-copy="${esc(rawDiff)}" title="Copy diff">Copy</button>
+                        </div>
+                    </div>
+                    <div class="ag-diff-dlg-row">
+                        ${multiEdits ? `
+                            <div class="ag-diff-mode-tabs" role="group" aria-label="Diff view">
+                                <button type="button" class="ag-micro-pill ${mode === 'combined' ? 'is-active' : ''}" aria-pressed="${mode === 'combined'}" data-diff-mode="combined">Combined</button>
+                                ${edits.map((ed, idx) => `
+                                    <button type="button" class="ag-micro-pill ${mode === idx ? 'is-active' : ''}" aria-pressed="${mode === idx}" data-diff-mode="${idx}" title="Edit ${idx + 1} at ${esc(fmtClock(ed.time))}">Edit ${idx + 1}</button>
+                                `).join('')}
+                            </div>
+                        ` : `<span class="ag-diff-edit-meta hk-note">1 edit${edits[0]?.time ? ` · ${esc(fmtClock(edits[0].time))}` : ''}</span>`}
+                        <div class="ag-diff-dlg-actions">
+                            ${chatTargetId ? `<button type="button" class="ag-micro-pill" data-diff-show-chat="${esc(chatTargetId)}" title="Jump to this diff in the conversation">Show in chat</button>` : ''}
+                            <button type="button" class="ag-micro-pill ${wrapped ? 'is-active' : ''}" aria-pressed="${wrapped}" data-diff-wrap title="Toggle line wrap">Wrap</button>
+                        </div>
                     </div>
                 </div>
 

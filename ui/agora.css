@@ -2797,20 +2797,65 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
 
 .ag-diff-dlg-toolbar {
     display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 7px 10px;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
     border: 1px solid var(--hairline);
     border-radius: var(--radius);
     background: var(--surface-low);
     flex: none;
 }
 
+.ag-diff-dlg-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: nowrap;
+}
+
+.ag-diff-dlg-row + .ag-diff-dlg-row {
+    padding-top: 6px;
+    border-top: 1px solid var(--hairline);
+}
+
+.ag-diff-dlg-file {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.ag-diff-dlg-path {
+    min-width: 0;
+}
+
+.ag-diff-file-tab .ag-diff-stats,
+.ag-diff-dlg-file .ag-diff-stats {
+    flex: none;
+    font-family: var(--ag-mono);
+}
+
 .ag-diff-mode-tabs {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
+    flex: 1 1 auto;
+}
+
+.ag-diff-mode-tabs .ag-micro-pill,
+.ag-diff-dlg-actions .ag-micro-pill {
+    white-space: nowrap;
+    flex: none;
+}
+
+.ag-diff-edit-meta {
+    margin: 0;
+    white-space: nowrap;
 }
 
 .ag-diff-dlg-actions {

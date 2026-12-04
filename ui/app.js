@@ -141,7 +141,7 @@ const actions = {
                 lastInteractedPaneId = res.paneId;
                 targetPaneId = res.paneId;
             }
-            if (res.action !== 'busy' && res.action !== 'full') {
+            if (res.action !== 'busy' && res.action !== 'full' && res.action !== 'hidden') {
                 const sess = s.sessions.find(x => x.id === sessionId);
                 if (sess) sess.unread = false;
             }
@@ -150,9 +150,9 @@ const actions = {
         if (actionTaken === 'already-open') {
             flashPane(targetPaneId);
         } else if (actionTaken === 'busy') {
-            say('All panes are in use — drag onto a pane to replace it, hide one, or Ctrl+Click to split');
+            say('All panes are in use — click an open session to hide it, drag onto a pane to replace, or Ctrl+Click to split');
         } else if (actionTaken === 'full') {
-            say('Workspace is full (4 panes) — drag onto a pane to replace it, or hide one first');
+            say('Workspace is full (4 panes) — click an open session to hide it, or drag onto a pane to replace');
         }
         settle(0);
     },
@@ -162,7 +162,8 @@ const actions = {
             const next = removeSessionFromLayout(s.ui.layout, sessionId);
             if (next !== s.ui.layout) {
                 s.ui.layout = next;
-                if (s.ui.maximizedPaneId && !findPaneById(s.ui.layout, s.ui.maximizedPaneId)) {
+                const maxPane = s.ui.maximizedPaneId ? findPaneById(s.ui.layout, s.ui.maximizedPaneId) : null;
+                if (s.ui.maximizedPaneId && (!maxPane || maxPane.sessionId == null)) {
                     s.ui.maximizedPaneId = null;
                 }
                 hid = true;

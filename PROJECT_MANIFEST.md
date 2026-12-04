@@ -226,9 +226,11 @@ app alone leaves the prototype behind for good.
   prior size when hidden, while deliberately dragged/resized layouts leave an empty slot so
   siblings stay steady, returning to the empty canvas with *New session* only when the last session
   closes; no explicit pane focus — clicking a drawer row switches the active session in 1-pane
-  mode, fills an empty slot in multi-pane mode, pulses an already-open pane, and leaves occupied
-  multi-pane layouts steady (use `Ctrl+Click`, *Open in split*, or drag onto a pane/edge to split
-  or replace), clamped draggable dividers with quiet-when-default
+  mode, fills an empty slot in multi-pane mode, hides an already-open session on plain click in
+  multi-pane mode (leaving an empty slot for deliberate layouts or collapsing an auto-split,
+  enabling 2-click drawer swapping), pulses an already-open pane in 1-pane mode, and leaves
+  occupied multi-pane layouts steady on clicks to unopened sessions (use `Ctrl+Click`, *Open in
+  split*, or drag onto a pane/edge to split or replace), clamped draggable dividers with quiet-when-default
   double-click equalize, maximize/restore beside hide), resizable (220–420 px, quiet-when-default
   double-click reset to 276 px) smooth-sliding live Sessions drawer with collapse button left of
   "Sessions" in the drawer header and left-edge middle proximity reveal button (revealed within
@@ -256,8 +258,9 @@ app alone leaves the prototype behind for good.
   panes), smoothly animated collapsible (`inert` wrapper matching the drawer) and pointer-FLIP
   lifted-card (pointer-position hit-testing against untransformed layout midpoints) / `Shift+↑/↓`
   reorderable right Session Inspector (Environment, Context, Session stats, Changed files opening
-  a Diff review dialog with file tabs, combined net diff + per-edit switches, Wrap, Copy, and
-  *Show in chat* jump, Plan & background; docked on wide panes
+  a Diff review dialog with file tabs, a two-row non-wrapping toolbar (path + stats + `Path`/`Copy`
+  above `Combined`/`Edit 1..N` + *Show in chat*/`Wrap`), and combined net diff + per-edit
+  switches, Plan & background; docked on wide panes
   and slide-over with fading backdrop on narrow panes, plus Full Context Overview dialog),
   uniform clickable count-only background-work pill bar grouped by kind (each pill shows only
   pulse dot + count/kind and opens a popover with task labels, live timers, **Show** jump for
