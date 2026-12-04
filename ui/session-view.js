@@ -96,6 +96,34 @@ export function restorePaneFocus(container, saved) {
 const INSPECTOR_MIN_W = 220;
 const INSPECTOR_MAX_W = 420;
 const INSPECTOR_DEFAULT_W = 288;
+const fileDiffCycleByPane = new Map(); // `${paneId}:${file}` -> last jumped index
+
+const BG_KIND_LABELS = {
+    shell: { singular: 'shell', plural: 'shells' },
+    subagent: { singular: 'subagent', plural: 'subagents' },
+    monitor: { singular: 'monitor', plural: 'monitors' },
+};
+
+function bgKindKey(task) {
+    const k = String(task?.kind || 'shell').toLowerCase();
+    if (k === 'command' || k === 'shell') return 'shell';
+    if (k === 'subagent') return 'subagent';
+    if (k === 'monitor') return 'monitor';
+    return k;
+}
+
+function groupBackgroundTasks(tasks) {
+    const map = new Map();
+    for (const task of tasks ?? []) {
+        const key = bgKindKey(task);
+        if (!map.has(key)) map.set(key, []);
+        map.get(key).push(task);
+    }
+    return [...map.entries()].map(([key, items]) => {
+        const meta = BG_KIND_LABELS[key] ?? { singular: key, plural: `${key}s` };
+        return { key, items, ...meta };
+    });
+}
 
 function clampInspectorWidth(w) {
     const n = Number(w);
@@ -257,8 +285,8 @@ function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
     const nextBtn = host.querySelector('[data-find-next]');
 
     const st = getFindState(paneId);
-    const rawQuery = st.query.trim();
-    if (!st.open || !rawQuery || !streamInner) {
+    const rawQuery = st.query;
+    if (!st.open || !rawQuery.trim() || !streamInner) {
         clearPaneFindHighlights(paneId, doc);
         if (countEl) {
             countEl.textContent = '';
@@ -500,6 +528,7 @@ function openRewindDialog(doc, session, msgId, store) {
     }
 
     const item = session.items.find(x => x.id === msgId);
+    const isUser = item?.kind === 'user';
     const preview = (item?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 96);
 
     dlg.innerHTML = `
@@ -508,19 +537,19 @@ function openRewindDialog(doc, session, msgId, store) {
                 <h2 class="hk-dialog-title" id="ag-rewind-title">Rewind session</h2>
                 <button type="button" class="hk-icon-button small" data-close aria-label="Close">${iconSvg('close')}</button>
             </div>
-            <p class="hk-note">Choose what to rewind to this turn${preview ? ` (“${esc(preview)}${(item?.text?.length ?? 0) > 96 ? '…' : ''}”)` : ''}:</p>
+            <p class="hk-note">${isUser ? 'Rewind to before this prompt' : 'Choose what to rewind to this turn'}${preview ? ` (“${esc(preview)}${(item?.text?.length ?? 0) > 96 ? '…' : ''}”)` : ''}:</p>
             <div class="hk-answers">
                 <button type="button" class="hk-answer" data-rewind-mode="both">
                     <span>Files &amp; conversation</span>
-                    <span class="hk-note">Revert edits made after this point and drop later messages</span>
+                    <span class="hk-note">${isUser ? 'Revert edits from this prompt onward, drop it and later messages, and restore its text to the box' : 'Revert edits made after this point and drop later messages'}</span>
                 </button>
                 <button type="button" class="hk-answer" data-rewind-mode="conversation">
                     <span>Conversation only</span>
-                    <span class="hk-note">Drop later messages and keep current files on disk</span>
+                    <span class="hk-note">${isUser ? 'Drop this prompt and later messages, restore its text to the box, and keep files on disk' : 'Drop later messages and keep current files on disk'}</span>
                 </button>
                 <button type="button" class="hk-answer" data-rewind-mode="files">
                     <span>Files only</span>
-                    <span class="hk-note">Revert file edits made after this point and keep the conversation</span>
+                    <span class="hk-note">${isUser ? 'Revert file edits made from this prompt onward and keep the conversation' : 'Revert file edits made after this point and keep the conversation'}</span>
                 </button>
             </div>
             <div class="hk-dialog-actions">
@@ -534,24 +563,42 @@ function openRewindDialog(doc, session, msgId, store) {
         if (!btn) return;
         const mode = btn.dataset.rewindMode;
         closeDialog(dlg, 'pick');
+        let restoredText = null;
         store.update(s => {
             const target = s.sessions.find(x => x.id === session.id);
             if (!target) return;
             const idx = target.items.findIndex(x => x.id === msgId);
             if (idx < 0) return;
+            const targetItem = target.items[idx];
+            const cutBefore = targetItem?.kind === 'user';
             if (mode === 'both' || mode === 'conversation') {
-                target.items = target.items.slice(0, idx + 1);
+                if (cutBefore) {
+                    restoredText = targetItem.text ?? '';
+                    composerDrafts.set(session.id, restoredText);
+                    target.items = target.items.slice(0, idx);
+                } else {
+                    target.items = target.items.slice(0, idx + 1);
+                }
             } else if (mode === 'files') {
-                target.items = target.items.filter((it, i) => i <= idx || it.kind !== 'diff');
+                target.items = target.items.filter((it, i) => (cutBefore ? i < idx : i <= idx) || it.kind !== 'diff');
             }
             target.state = 'idle';
             target.waitingKind = null;
             target.updatedAt = Date.now();
         });
+        if (restoredText !== null) {
+            requestAnimationFrame(() => {
+                const ta = doc.querySelector(`[data-session-view="${CSS.escape(session.id)}"] [data-composer-input]`);
+                if (ta) {
+                    ta.focus();
+                    ta.setSelectionRange(ta.value.length, ta.value.length);
+                }
+            });
+        }
         const labels = {
-            both: 'Rewound files and conversation to that point',
-            conversation: 'Rewound conversation only (files kept)',
-            files: 'Reverted file edits after that point (conversation kept)',
+            both: restoredText !== null ? 'Rewound files and conversation; prompt restored to box' : 'Rewound files and conversation to that point',
+            conversation: restoredText !== null ? 'Rewound conversation only; prompt restored to box' : 'Rewound conversation only (files kept)',
+            files: 'Reverted file edits from that point onward (conversation kept)',
         };
         say(labels[mode] ?? 'Rewound session');
     };
@@ -702,18 +749,60 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         session, state, acc, cli, firstReadyOther, firstNonCreditOther, countdown, sharedCdCount, stoppedSameAccount, hasBg, now,
     });
 
-    // Multi-task background-work pills (each with its own stop control per §7.1 when inspector is closed).
-    const bgHtml = hasBg && !inspectorOpen ? `
+    // Background-work pills grouped by kind (2+ of same kind collapse into a popover with per-task Stop;
+    // different kinds stay separate pills). Hidden via CSS while the inspector is open.
+    const bgGroups = hasBg ? groupBackgroundTasks(session.backgroundTasks) : [];
+    const bgGroupPopoversHtml = bgGroups
+        .filter(g => g.items.length >= 2)
+        .map(g => {
+            const popId = `${paneId}-bg-${g.key}-pop`;
+            return `
+                <hk-popover id="${esc(popId)}" class="hk-popover ag-bg-popover" label="Running ${esc(g.plural)}">
+                    <div class="ag-pop-label">Running ${esc(g.plural)} (${g.items.length})</div>
+                    <div class="ag-bg-pop-list">
+                        ${g.items.map(task => `
+                            <div class="ag-bg-pop-row">
+                                <span class="ag-bg-pulse" aria-hidden="true"></span>
+                                <div class="ag-bg-pop-info">
+                                    <span class="ag-mono ag-truncate" title="${esc(task.label)}">${esc(task.label)}</span>
+                                    <span class="hk-note hk-figures" data-live-elapsed="${task.startedAt}">${esc(fmtElapsed(now - task.startedAt))}</span>
+                                </div>
+                                <button type="button" class="ag-insp-mini-btn danger" data-stop-bg="${esc(task.id)}">Stop</button>
+                            </div>
+                        `).join('')}
+                    </div>
+                </hk-popover>
+            `;
+        }).join('');
+
+    const bgHtml = hasBg ? `
         <div class="ag-bg-pill-bar" aria-label="Running background work">
-            ${session.backgroundTasks.map((task, idx) => `
-                <div class="ag-bg-pill">
-                    <span class="ag-bg-pulse" aria-hidden="true"></span>
-                    ${idx === 0 && session.backgroundTasks.length > 1 ? `<span class="ag-bg-count">${session.backgroundTasks.length} background</span><span class="ag-bg-sep">·</span>` : ''}
-                    <span class="ag-bg-cmd ag-mono" title="${esc(task.label)}">${esc(task.label)}</span>
-                    <span class="ag-bg-time hk-note hk-figures" data-live-elapsed="${task.startedAt}">${esc(fmtElapsed(now - task.startedAt))}</span>
-                    <button type="button" class="ag-bg-stop-btn" data-stop-bg="${esc(task.id)}" title="Stop background task">Stop</button>
-                </div>
-            `).join('')}
+            ${bgGroups.map(g => {
+                if (g.items.length === 1) {
+                    const task = g.items[0];
+                    return `
+                        <div class="ag-bg-pill" data-bg-kind="${esc(g.key)}">
+                            <span class="ag-bg-pulse" aria-hidden="true"></span>
+                            <span class="ag-bg-kind">${esc(g.singular)}</span>
+                            <span class="ag-bg-sep">·</span>
+                            <span class="ag-bg-cmd ag-mono" title="${esc(task.label)}">${esc(task.label)}</span>
+                            <span class="ag-bg-time hk-note hk-figures" data-live-elapsed="${task.startedAt}">${esc(fmtElapsed(now - task.startedAt))}</span>
+                            <button type="button" class="ag-bg-stop-btn" data-stop-bg="${esc(task.id)}" title="Stop background ${esc(g.singular)}">Stop</button>
+                        </div>
+                    `;
+                }
+                const popId = `${paneId}-bg-${g.key}-pop`;
+                const first = g.items[0];
+                return `
+                    <button type="button" class="ag-bg-pill ag-bg-pill-group" data-bg-kind="${esc(g.key)}" data-menu="${esc(popId)}" title="View and stop running ${esc(g.plural)}">
+                        <span class="ag-bg-pulse" aria-hidden="true"></span>
+                        <span class="ag-bg-count hk-figures">${g.items.length} ${esc(g.plural)}</span>
+                        <span class="ag-bg-sep">·</span>
+                        <span class="ag-bg-cmd ag-mono">${esc(first.label)}</span>
+                        ${iconSvg('opens-here')}
+                    </button>
+                `;
+            }).join('')}
         </div>
     ` : '';
 
@@ -861,10 +950,12 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                     })}
                 </div>
 
-                ${inspectorOpen ? `<div class="ag-inspector-backdrop" data-act="toggle-inspector" aria-hidden="true"></div>` : ''}
-                ${inspectorOpen ? renderInspector({
-                    session, state, cli, acc, stats, now, takesCommands, idInspCustomize,
-                }) : ''}
+                <div class="ag-inspector-backdrop" data-act="toggle-inspector" aria-hidden="true"></div>
+                <div class="ag-inspector-wrap" ${inspectorOpen ? '' : 'inert'}>
+                    ${renderInspector({
+                        session, state, cli, acc, stats, now, takesCommands, idInspCustomize,
+                    })}
+                </div>
             </div>
         </div>
 
@@ -876,11 +967,11 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
             ${renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasBg })}
         </hk-popover>
 
-        ${inspectorOpen ? `
-            <hk-popover id="${esc(idInspCustomize)}" class="hk-popover ag-insp-cust-popover" label="Customize inspector">
-                ${renderInspectorCustomizePopover(state)}
-            </hk-popover>
-        ` : ''}
+        <hk-popover id="${esc(idInspCustomize)}" class="hk-popover ag-insp-cust-popover" label="Customize inspector">
+            ${renderInspectorCustomizePopover(state)}
+        </hk-popover>
+
+        ${bgGroupPopoversHtml}
 
         <hk-popover id="${esc(idModelPop)}" class="hk-popover ag-model-popover" label="Model and reasoning effort">
             ${renderModelPopover(session, offerModels, efforts, resolvedEffort)}
@@ -929,6 +1020,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
 
 function renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasBg }) {
     const sections = state.ui.customSections ?? [];
+    const curSecName = sections.find(sec => sec.id === session.sectionId)?.name ?? 'None';
     const blockImmediate = session.state === 'working' || hasBg;
     const blockReason = session.state === 'working'
         ? 'Wait for a stopping point or interrupt first'
@@ -955,14 +1047,40 @@ function renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasB
 
         <hr class="ag-pop-sep">
 
-        <div class="ag-pop-section">
-            <div class="ag-pop-label">Section</div>
-            <div class="ag-section-chips">
-                <button type="button" class="ag-section-chip ${!session.sectionId ? 'is-active' : ''}" data-move-section="">None</button>
-                ${sections.map(sec => `
-                    <button type="button" class="ag-section-chip ${session.sectionId === sec.id ? 'is-active' : ''}" data-move-section="${esc(sec.id)}">${esc(sec.name)}</button>
-                `).join('')}
-                <button type="button" class="ag-section-chip ag-section-new" data-act="new-section-for-session">+ New…</button>
+        <div class="ag-pop-menu-list">
+            <div class="ag-submenu-wrap" data-section-submenu-wrap>
+                <button
+                    type="button"
+                    class="hk-menu-item ag-pop-menu-item ag-submenu-trigger"
+                    data-section-trigger
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                >
+                    ${folderSvg()}
+                    <span class="ag-submenu-trigger-label">Section</span>
+                    <span class="ag-submenu-trigger-val ag-truncate">${esc(curSecName)}</span>
+                    <span class="ag-submenu-trigger-chev" aria-hidden="true">${iconSvg('opens-screen')}</span>
+                </button>
+                <div class="ag-submenu-flyout" data-section-flyout role="menu" aria-label="Move to section">
+                    <button type="button" class="hk-menu-item ag-submenu-option" role="menuitemradio" aria-checked="${!session.sectionId}" data-move-section="">
+                        <span class="ag-model-option-label">None</span>
+                        ${!session.sectionId ? `<span class="ag-model-check" aria-hidden="true">${iconSvg('done')}</span>` : ''}
+                    </button>
+                    ${sections.map(sec => {
+                        const isCur = session.sectionId === sec.id;
+                        return `
+                            <button type="button" class="hk-menu-item ag-submenu-option" role="menuitemradio" aria-checked="${isCur}" data-move-section="${esc(sec.id)}">
+                                <span class="ag-model-option-label">${esc(sec.name)}</span>
+                                ${isCur ? `<span class="ag-model-check" aria-hidden="true">${iconSvg('done')}</span>` : ''}
+                            </button>
+                        `;
+                    }).join('')}
+                    <hr class="ag-model-sep-line">
+                    <button type="button" class="hk-menu-item ag-submenu-option" role="menuitem" data-act="new-section-for-session">
+                        ${iconSvg('add')}
+                        <span class="ag-model-option-label">New section…</span>
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -1176,12 +1294,26 @@ function renderInspectorCard(cardId, ctx) {
                     <span class="hk-note">Session delta</span>
                     <span><span class="ag-good-text">+${stats.totalAdded}</span> <span class="ag-danger-text">−${stats.totalRemoved}</span></span>
                 </div>
-                ${stats.changedFiles.map(f => `
-                    <button type="button" class="ag-insp-file-row" data-jump-diff="${esc(f.itemId)}" title="Jump to diff: ${esc(f.file)}">
-                        <span class="ag-mono ag-truncate">${esc(f.file.split('/').pop())}</span>
-                        <span class="hk-figures ag-diff-stats"><span class="ag-good-text">+${f.added}</span> <span class="ag-danger-text">−${f.removed}</span></span>
-                    </button>
-                `).join('')}
+                ${stats.changedFiles.map(f => {
+                    const ids = f.itemIds?.length ? f.itemIds : [f.itemId];
+                    const multi = ids.length > 1;
+                    return `
+                        <button
+                            type="button"
+                            class="ag-insp-file-row"
+                            data-jump-diff="${esc(ids[0])}"
+                            data-jump-file="${esc(f.file)}"
+                            data-jump-diffs="${esc(ids.join(','))}"
+                            title="${multi ? `Jump between ${ids.length} diffs in ${esc(f.file)}` : `Jump to diff: ${esc(f.file)}`}"
+                        >
+                            <span class="ag-mono ag-truncate">${esc(f.file.split('/').pop())}</span>
+                            <span class="ag-insp-file-end hk-figures">
+                                ${multi ? `<span class="ag-insp-file-edits" aria-label="${ids.length} diffs">×${ids.length}</span>` : ''}
+                                <span class="ag-diff-stats"><span class="ag-good-text">+${f.added}</span> <span class="ag-danger-text">−${f.removed}</span></span>
+                            </span>
+                        </button>
+                    `;
+                }).join('')}
             </div>
         ` : `<p class="hk-note ag-insp-muted">No files modified in this session yet.</p>`;
     } else if (cardId === 'tasks') {
@@ -1983,7 +2115,7 @@ function renderSingleWorkItem(item, transcript) {
 
 // --- Composer ------------------------------------------------------------------------------------
 
-function buildSuggestHtml(draft, session, cli, acc) {
+function buildSuggestHtml(draft, session, cli, acc, activeIdx = 0) {
     const commands = acc?.offer.commands ?? [];
     const files = session.filesInFolder ?? [];
     if (draft.startsWith('/')) {
@@ -1991,10 +2123,11 @@ function buildSuggestHtml(draft, session, cli, acc) {
         const cmdToken = draft.split(/\s/)[0].toLowerCase();
         if (typingCmd) {
             const matches = commands.filter(c => c.name.toLowerCase().startsWith(cmdToken));
+            const clamped = matches.length ? ((activeIdx % matches.length) + matches.length) % matches.length : 0;
             return `
                 <div class="ag-composer-suggest" role="listbox" aria-label="Slash commands and skills">
-                    ${matches.length ? matches.map(c => `
-                        <button type="button" class="ag-suggest-row" data-pick-command="${esc(c.name)}">
+                    ${matches.length ? matches.map((c, idx) => `
+                        <button type="button" class="ag-suggest-row ${idx === clamped ? 'is-active' : ''}" role="option" aria-selected="${idx === clamped}" data-suggest-idx="${idx}" data-pick-command="${esc(c.name)}">
                             <span class="ag-mono">${esc(c.name)}</span>
                             <span class="hk-note">${esc(c.desc)}</span>
                         </button>
@@ -2022,10 +2155,11 @@ function buildSuggestHtml(draft, session, cli, acc) {
     const atMatch = /(?:^|\s)@([^\s]*)$/.exec(draft);
     if (atMatch) {
         const matches = files.filter(f => f.toLowerCase().includes(atMatch[1].toLowerCase()));
+        const clamped = matches.length ? ((activeIdx % matches.length) + matches.length) % matches.length : 0;
         return `
             <div class="ag-composer-suggest" role="listbox" aria-label="Files in folder">
-                ${matches.length ? matches.map(f => `
-                    <button type="button" class="ag-suggest-row" data-pick-file="${esc(f)}">
+                ${matches.length ? matches.map((f, idx) => `
+                    <button type="button" class="ag-suggest-row ${idx === clamped ? 'is-active' : ''}" role="option" aria-selected="${idx === clamped}" data-suggest-idx="${idx}" data-pick-file="${esc(f)}">
                         <span class="ag-mono">@${esc(f)}</span>
                         <span class="hk-note">${esc(session.repoLabel)}</span>
                     </button>
@@ -2204,6 +2338,17 @@ function wireJumpRailAndScroll(host, paneId, sessionId) {
     const previewText = host.querySelector('[data-jump-preview-text]');
     if (!streamEl) return;
 
+    const shellEl = host.querySelector('.ag-session-shell');
+    const syncScrollbarGutter = () => {
+        if (!shellEl) return;
+        const sbw = Math.max(0, streamEl.offsetWidth - streamEl.clientWidth);
+        shellEl.style.setProperty('--ag-sb-w', `${sbw}px`);
+    };
+    syncScrollbarGutter();
+    const sbRo = new ResizeObserver(syncScrollbarGutter);
+    sbRo.observe(streamEl);
+    activeSessionCleanups.add(() => sbRo.disconnect());
+
     const dotBtns = rail ? [...rail.querySelectorAll('[data-jump-msg]')] : [];
     const userEls = dotBtns.map(b => streamEl.querySelector(`[data-user-msg-id="${CSS.escape(b.dataset.jumpMsg)}"]`));
 
@@ -2335,7 +2480,7 @@ function wireInspectorResizer(host, paneId, store) {
     handle.addEventListener('pointerdown', e => {
         if (e.button !== 0) return;
         e.preventDefault();
-        const bodyRight = inspector.parentElement.getBoundingClientRect().right;
+        const bodyRight = (shell.querySelector('.ag-session-body') ?? inspector.parentElement).getBoundingClientRect().right;
         const startX = e.clientX;
         const initial = clampInspectorWidth(store.get().ui.inspectorWidth);
         let latest = initial;
@@ -2728,7 +2873,15 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
 
         const jumpDiffBtn = e.target.closest('[data-jump-diff]');
         if (jumpDiffBtn) {
-            const diffId = jumpDiffBtn.dataset.jumpDiff;
+            const ids = (jumpDiffBtn.dataset.jumpDiffs || jumpDiffBtn.dataset.jumpDiff || '').split(',').filter(Boolean);
+            let diffId = jumpDiffBtn.dataset.jumpDiff;
+            if (ids.length > 1) {
+                const cycleKey = `${paneId}:${jumpDiffBtn.dataset.jumpFile || ids[0]}`;
+                const prevIdx = fileDiffCycleByPane.has(cycleKey) ? fileDiffCycleByPane.get(cycleKey) : -1;
+                const nextIdx = (prevIdx + 1) % ids.length;
+                fileDiffCycleByPane.set(cycleKey, nextIdx);
+                diffId = ids[nextIdx];
+            }
             const streamEl = host.querySelector('[data-stream]');
             let card = host.querySelector(`[data-diff-card="${CSS.escape(diffId)}"]`);
             if (!card) {
@@ -2751,9 +2904,11 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 return;
             }
             if (streamEl && card) {
+                for (const other of host.querySelectorAll('.ag-diff-card.is-jump-target')) {
+                    other.classList.remove('is-jump-target');
+                }
                 const targetTop = streamEl.scrollTop + (card.getBoundingClientRect().top - streamEl.getBoundingClientRect().top) - 20;
                 streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-                card.classList.remove('is-jump-target');
                 void card.offsetWidth;
                 card.classList.add('is-jump-target');
                 setTimeout(() => card.classList.remove('is-jump-target'), 950);
@@ -2764,7 +2919,6 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const moveSecBtn = e.target.closest('[data-move-section]');
         if (moveSecBtn) {
             const secId = moveSecBtn.dataset.moveSection || null;
-            closeAllPops();
             actions.moveSessionToSection(session.id, secId);
             return;
         }
@@ -2802,7 +2956,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 return;
             }
             if (act === 'toggle-inspector') {
-                actions.toggleInspector(paneId);
+                actions.toggleInspector(paneId, host.ownerDocument);
                 return;
             }
             if (act === 'open-context') {
@@ -3215,6 +3369,110 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         });
     }
 
+    if (titlePop) {
+        const doc = host.ownerDocument;
+        const win = doc.defaultView;
+        const secWrap = titlePop.querySelector('[data-section-submenu-wrap]');
+        const secTrigger = titlePop.querySelector('[data-section-trigger]');
+        const secFlyout = titlePop.querySelector('[data-section-flyout]');
+        let secCloseTimer = 0;
+
+        const clearSecTimer = () => {
+            if (secCloseTimer) {
+                win.clearTimeout(secCloseTimer);
+                secCloseTimer = 0;
+            }
+        };
+        const closeSecFlyout = () => {
+            clearSecTimer();
+            secWrap?.classList.remove('is-open');
+            secTrigger?.setAttribute('aria-expanded', 'false');
+        };
+        const openSecFlyout = () => {
+            clearSecTimer();
+            if (!secWrap || !secTrigger || !secFlyout) return;
+            secWrap.classList.add('is-open');
+            secTrigger.setAttribute('aria-expanded', 'true');
+            secFlyout.dataset.side = 'right';
+            secFlyout.style.top = '';
+            secFlyout.style.transform = '';
+
+            const popRect = titlePop.getBoundingClientRect();
+            const flyRect = secFlyout.getBoundingClientRect();
+            const vw = doc.documentElement.clientWidth;
+            const vh = win.innerHeight;
+            const rightRoom = vw - 8 - (popRect.right + 10);
+            const leftRoom = popRect.left - 10 - 8;
+            if (flyRect.width > rightRoom && leftRoom >= rightRoom) {
+                secFlyout.dataset.side = 'left';
+            }
+            const nextRect = secFlyout.getBoundingClientRect();
+            let shiftX = 0;
+            if (nextRect.right > vw - 8) shiftX = -Math.ceil(nextRect.right - (vw - 8));
+            else if (nextRect.left < 8) shiftX = Math.ceil(8 - nextRect.left);
+            if (shiftX) secFlyout.style.transform = `translateX(${shiftX}px)`;
+            let shiftY = 0;
+            if (nextRect.bottom > vh - 8) shiftY = -Math.ceil(nextRect.bottom - (vh - 8));
+            if (nextRect.top + shiftY < 8) shiftY += Math.ceil(8 - (nextRect.top + shiftY));
+            if (shiftY) secFlyout.style.top = `${-6 + shiftY}px`;
+        };
+        const scheduleCloseSecFlyout = () => {
+            clearSecTimer();
+            secCloseTimer = win.setTimeout(closeSecFlyout, 160);
+        };
+
+        if (secWrap && secTrigger && secFlyout) {
+            secWrap.addEventListener('pointerenter', openSecFlyout);
+            secWrap.addEventListener('pointerleave', scheduleCloseSecFlyout);
+            secTrigger.addEventListener('click', e => {
+                e.stopPropagation();
+                if (secWrap.classList.contains('is-open')) closeSecFlyout();
+                else openSecFlyout();
+            });
+            for (const other of titlePop.querySelectorAll('.ag-pop-menu-item:not([data-section-trigger])')) {
+                other.addEventListener('pointerenter', closeSecFlyout);
+            }
+        }
+        titlePop.addEventListener('toggle', e => {
+            if (e.newState !== 'open') closeSecFlyout();
+        });
+        titlePop.addEventListener('leave', closeSecFlyout);
+        titlePop.addEventListener('keydown', e => {
+            const flyOpen = Boolean(secWrap?.classList.contains('is-open'));
+            const inFlyout = Boolean(secFlyout && secFlyout.contains(doc.activeElement));
+            if (e.key === 'Escape' && flyOpen) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeSecFlyout();
+                secTrigger?.focus({ preventScroll: true });
+                return;
+            }
+            if (e.key === 'ArrowRight' && secTrigger && doc.activeElement === secTrigger) {
+                e.preventDefault();
+                openSecFlyout();
+                (secFlyout?.querySelector('[aria-checked="true"]') ?? secFlyout?.querySelector('[data-move-section]'))?.focus({ preventScroll: true });
+                return;
+            }
+            if (e.key === 'ArrowLeft' && flyOpen) {
+                e.preventDefault();
+                closeSecFlyout();
+                secTrigger?.focus({ preventScroll: true });
+                return;
+            }
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                const items = inFlyout
+                    ? [...secFlyout.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')]
+                    : [...titlePop.querySelectorAll('.ag-pop-menu-list > .ag-pop-menu-item:not(:disabled), [data-section-trigger]')];
+                if (!items.length) return;
+                e.preventDefault();
+                const cur = items.indexOf(doc.activeElement);
+                const dir = e.key === 'ArrowDown' ? 1 : -1;
+                const next = cur < 0 ? (dir > 0 ? 0 : items.length - 1) : (cur + dir + items.length) % items.length;
+                items[next]?.focus({ preventScroll: true });
+            }
+        });
+    }
+
     if (modelPop) {
         const doc = host.ownerDocument;
         const win = doc.defaultView;
@@ -3358,14 +3616,72 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     };
     autoGrowComposer();
 
+    let suggestActiveIdx = 0;
+
+    const syncSuggestActiveDom = () => {
+        if (!suggestHost) return;
+        const rows = [...suggestHost.querySelectorAll('.ag-suggest-row')];
+        if (!rows.length) return;
+        suggestActiveIdx = ((suggestActiveIdx % rows.length) + rows.length) % rows.length;
+        rows.forEach((r, idx) => {
+            const active = idx === suggestActiveIdx;
+            r.classList.toggle('is-active', active);
+            r.setAttribute('aria-selected', String(active));
+            if (active) r.scrollIntoView({ block: 'nearest' });
+        });
+    };
+
     const refreshSuggest = () => {
         if (!suggestHost) return;
+        suggestActiveIdx = 0;
         const st = store.get();
         const curSess = st.sessions.find(x => x.id === session.id) ?? session;
         const curCli = st.clis[curSess.cli];
         const curAcc = st.accounts.find(a => a.id === curSess.accountId);
-        suggestHost.innerHTML = buildSuggestHtml(composerDrafts.get(session.id) ?? '', curSess, curCli, curAcc);
+        suggestHost.innerHTML = buildSuggestHtml(composerDrafts.get(session.id) ?? '', curSess, curCli, curAcc, suggestActiveIdx);
     };
+
+    const applySuggestRow = (row, { send = false } = {}) => {
+        if (!row) return false;
+        const cmd = row.dataset.pickCommand;
+        const file = row.dataset.pickFile;
+        if (cmd) {
+            const val = send ? cmd : `${cmd} `;
+            composerDrafts.set(session.id, val);
+            if (inputEl) {
+                inputEl.value = val;
+                inputEl.focus();
+                autoGrowComposer();
+                if (!send) refreshSuggest();
+            }
+            if (send) sendComposer();
+            return true;
+        }
+        if (file) {
+            const cur = composerDrafts.get(session.id) ?? '';
+            const next = cur.replace(/@[^\s]*$/, `@${file}${send ? '' : ' '}`);
+            composerDrafts.set(session.id, next);
+            if (inputEl) {
+                inputEl.value = next;
+                inputEl.focus();
+                autoGrowComposer();
+                if (!send) refreshSuggest();
+            }
+            if (send) sendComposer();
+            return true;
+        }
+        return false;
+    };
+
+    suggestHost?.addEventListener('pointermove', e => {
+        const row = e.target.closest('.ag-suggest-row');
+        if (!row) return;
+        const idx = Number(row.dataset.suggestIdx);
+        if (Number.isFinite(idx) && idx !== suggestActiveIdx) {
+            suggestActiveIdx = idx;
+            syncSuggestActiveDom();
+        }
+    });
 
     const sendComposer = () => {
         const text = (composerDrafts.get(session.id) ?? '').trim();
@@ -3422,6 +3738,36 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         refreshSuggest();
     });
     inputEl?.addEventListener('keydown', e => {
+        const rows = suggestHost ? [...suggestHost.querySelectorAll('.ag-suggest-row')] : [];
+        if (rows.length > 0) {
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                suggestActiveIdx = (suggestActiveIdx + 1) % rows.length;
+                syncSuggestActiveDom();
+                return;
+            }
+            if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                suggestActiveIdx = (suggestActiveIdx - 1 + rows.length) % rows.length;
+                syncSuggestActiveDom();
+                return;
+            }
+            if (e.key === 'Tab') {
+                e.preventDefault();
+                applySuggestRow(rows[suggestActiveIdx] ?? rows[0], { send: false });
+                return;
+            }
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                suggestHost.innerHTML = '';
+                return;
+            }
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                applySuggestRow(rows[suggestActiveIdx] ?? rows[0], { send: true });
+                return;
+            }
+        }
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             sendComposer();

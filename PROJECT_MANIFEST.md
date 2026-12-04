@@ -220,48 +220,60 @@ app alone leaves the prototype behind for good.
 - **Snapped tiling workspace, live Sessions drawer & pop-out host** (`ui/workspace.js`,
   `ui/screens/sessions.js`, `ui/reorder.js`, `ui/popout.html`, `ui/popout.js`, `ui/agora.css`):
   strict 2×2 (`/4`) spatial binary split tree with `Alt+1..4` layout presets (full, halves, and
-  corners only — at most one row split and one column split per path; empty slots keep sibling
-  panes steady when closing or popping out, returning to the empty canvas with *New session* only
-  when the last session closes; no explicit pane focus — clicking a drawer row toggles a session
-  open into an empty slot/split or hides it, dragging onto a pane replaces/swaps, clamped draggable
-  dividers with quiet-when-default double-click equalize, maximize/restore beside hide), resizable
-  (220–420 px, quiet-when-default double-click reset to 276 px) smooth-sliding live Sessions
-  drawer with collapse button left of "Sessions" in the drawer header and left-edge middle
-  proximity reveal button (showing a subtle attention dot when collapsed; `Ctrl+B` still toggles),
-  CLI filter, `By status` / `By project` grouping, `Pinned` and custom sections, smooth
-  pointer-driven lifted floating-card FLIP reorder (pointer-position hit-testing against
-  untransformed layout midpoints) with clean recessed placeholders (preserving
-  seamless cursor-following drag-out to the 2×2 canvas) and `Shift+↑/↓`
+  corners only — at most one row split and one column split per path; `2×2` grid inner splitters
+  lock together into a single aligned crosshair during drag and resize; auto-splits created by
+  clicking in the Sessions drawer collapse back to restore the sibling's prior size when hidden,
+  while deliberately dragged/resized layouts leave an empty slot so siblings stay steady,
+  returning to the empty canvas with *New session* only when the last session closes; no explicit
+  pane focus — clicking a drawer row toggles a session open into an empty slot/split or hides it,
+  dragging onto a pane replaces/swaps, clamped draggable dividers with quiet-when-default
+  double-click equalize, maximize/restore beside hide), resizable (220–420 px, quiet-when-default
+  double-click reset to 276 px) smooth-sliding live Sessions drawer with collapse button left of
+  "Sessions" in the drawer header and left-edge middle proximity reveal button (revealed by pointer
+  proximity or keyboard `:focus-visible`, showing a subtle attention dot when collapsed; `Ctrl+B`
+  still toggles), CLI filter with per-CLI live counts (`.hk-count`), `By status` / `By project`
+  grouping, `Pinned` and custom sections, smooth pointer-driven lifted floating-card FLIP reorder
+  (pointer-position hit-testing against untransformed layout midpoints) with clean recessed
+  placeholders (preserving seamless cursor-following drag-out to the 2×2 canvas) and `Shift+↑/↓`
   keyboard reorder with focus restoration, Customize view popover (grouping, density, reading
-  width, layouts, new section, shortcuts), right-click / `⋮` context menu (inline rename, pin,
-  unread, section move, pop-out/dock, fork, end), clean `2×2 grid` hairline drop blueprint, and
-  standalone synchronized pop-out windows.
+  width, layouts, new section, shortcuts), right-click / `⋮` context menus across session rows
+  (inline rename, pin, unread, `Section` flyout submenu, pop-out/dock, fork, end) and drawer group
+  headers (inline section rename, collapse/expand, reorder, new/delete section), clean `2×2 grid`
+  hairline drop blueprint, and standalone synchronized pop-out windows.
 - **Session view, Inspector, Markdown renderer, Find & jump rail** (`ui/session-view.js`,
   `ui/markdown.js`, `ui/format.js`, `ui/reorder.js`, `ui/agora.css`): single-line pane bar
   (content-sized inline click-to-rename title that temporarily hides other header controls, grows
   with its text from `96 px` up to the header width, and keeps `scrollLeft = 0`, session-specific
-  Title menu with global Transcript view presets and live toggles in Settings under `ui.transcript`,
-  clickable account/quota chip opening live window bars, clock-anchored reset countdowns, pace,
-  switch and terminal handoff, Find, Inspector toggle, Maximize, Hide; narrow-pane `@container`
-  truncation keeps every action inside the bar), resizable (220–420 px left-edge handle,
-  quiet-when-default double-click reset to 288 px, shared across panes), collapsible and
-  pointer-FLIP lifted-card (pointer-position hit-testing against untransformed layout midpoints) /
-  `Shift+↑/↓` reorderable right Session Inspector (Environment, Context, Session stats, Changed
-  files, Plan & background;
-  docked on wide panes and slide-over with backdrop on narrow panes, plus Full Context Overview
-  dialog), safe Markdown renderer with syntax-highlighted copyable code blocks, conversation stream
-  with grouped exploratory tool timelines, diff line numbers, per-turn changed-files pills, sticky
-  auto-scroll with Jump-to-latest, zero-DOM-mutation Find via CSS Custom Highlights
-  (`CSS.highlights` + `::highlight(...)`), right-edge user-message jump rail, popover-preserving
-  re-render wrapper (`withPreservedPopover`), and compact 1-row auto-growing composer (`36–160 px`)
-  with a merged Model & Effort stay-open popover (compact model list with right-aligned accent
-  checkmark and digit shortcuts, hairline divider, and an `Effort` row opening a side flyout
-  submenu with per-model effort levels, automatic step-down fallback, and CLI fallback warning
-  note) and permission mode selector, identical across CLIs with adapter-lacked controls omitted.
-- **Prototype bar & tray menu preview** (`ui/proto/bar.js`, `ui/shell.js`, `ui/agora.css`): slim
-  collapsible out-of-app bar gated by `isPrototype` for switching screen states, opening the
-  accounts-only Windows tray menu preview, and resetting prototype data alongside the calm 60 px
-  house `Top bar` (local until the house kit's prototype bar arrives).
+  Title menu with a stay-open `Section` flyout submenu and global Transcript view presets and live
+  toggles in Settings under `ui.transcript`, clickable account/quota chip opening live window bars,
+  clock-anchored reset countdowns, pace, switch and terminal handoff, Find, Inspector toggle,
+  Maximize, Hide; narrow-pane `@container` truncation keeps every action inside the bar), resizable
+  (220–420 px left-edge handle, quiet-when-default double-click reset to 288 px, shared across
+  panes), smoothly animated collapsible (`inert` wrapper matching the drawer) and pointer-FLIP
+  lifted-card (pointer-position hit-testing against untransformed layout midpoints) / `Shift+↑/↓`
+  reorderable right Session Inspector (Environment, Context, Session stats, Changed files with
+  repeat-click diff cycling across all edits to a file, Plan & background; docked on wide panes
+  and slide-over with fading backdrop on narrow panes, plus Full Context Overview dialog),
+  kind-grouped background-work pill bar (2+ tasks of the same kind collapse into a popover with
+  per-task Stop while distinct kinds stay separate pills), safe Markdown renderer with
+  syntax-highlighted copyable/wrappable code blocks, conversation stream aligned to the composer
+  via measured scrollbar-gutter padding (`--ag-sb-w`) with grouped exploratory tool timelines, diff
+  line numbers, per-turn changed-files pills, Claude-Code-style user-prompt rewind (reverts before
+  the prompt and restores its text to the composer), sticky auto-scroll with Jump-to-latest,
+  zero-DOM-mutation Find via CSS Custom Highlights (`CSS.highlights` + `::highlight(...)`, preserving
+  spaces in non-empty queries), right-edge user-message jump rail, popover-preserving re-render
+  wrapper (`withPreservedPopover`), and compact 1-row auto-growing composer (`36–160 px`) with
+  keyboard-navigable slash/`@` autocomplete (`↑`/`↓`, `Tab` autocomplete, `Enter` accept-and-send),
+  a merged Model & Effort stay-open popover (compact model list with right-aligned accent checkmark
+  and digit shortcuts, hairline divider, and an `Effort` row opening a side flyout submenu with
+  per-model effort levels, automatic step-down fallback, and CLI fallback warning note) and
+  permission mode selector, identical across CLIs with adapter-lacked controls omitted.
+- **Prototype bar, global search & tray menu preview** (`ui/proto/bar.js`, `ui/shell.js`,
+  `ui/agora.css`): house `Top bar` (60 px) with centered global search pill (`Ctrl+K` / `/`)
+  opening the Quick Jump dialog, alongside a slim collapsible out-of-app prototype bar gated by
+  `isPrototype` (whose collapsed pill docks clear of the search bar beside the right-end icons) for
+  switching screen states, opening the accounts-only Windows tray menu preview, and resetting
+  prototype data (local until the house kit's prototype bar arrives).
 
 ---
 

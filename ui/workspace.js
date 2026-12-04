@@ -11,7 +11,62 @@ export const MAX_RATIO = 0.75;
 let nextIdSeq = 10;
 const makeId = prefix => `${prefix}-${nextIdSeq++}`;
 const makePane = (sessionId = null) => ({ type: 'pane', id: makeId('pane'), sessionId });
-const makeSplit = (dir, a, b, ratio = 0.5) => ({ type: 'split', id: makeId('split'), dir, ratio, a, b });
+const makeSplit = (dir, a, b, ratio = 0.5, autoCreatedFor = null) => (
+    autoCreatedFor
+        ? { type: 'split', id: makeId('split'), dir, ratio, a, b, autoCreatedFor }
+        : { type: 'split', id: makeId('split'), dir, ratio, a, b }
+);
+
+function withoutAutoFlag(node) {
+    if (!node || node.type !== 'split' || !node.autoCreatedFor) return node;
+    const { autoCreatedFor: _drop, ...rest } = node;
+    return rest;
+}
+
+function clearAutoFlags(node) {
+    if (!node || node.type === 'pane') return node;
+    const nextA = clearAutoFlags(node.a);
+    const nextB = clearAutoFlags(node.b);
+    if (!node.autoCreatedFor && nextA === node.a && nextB === node.b) return node;
+    const { autoCreatedFor: _drop, ...rest } = node;
+    return { ...rest, a: nextA, b: nextB };
+}
+
+/** True when `root` is a 2x2 grid (outer split with two perpendicular inner splits). */
+export function is2x2Crosshair(root) {
+    return Boolean(
+        root?.type === 'split'
+        && root.a?.type === 'split'
+        && root.b?.type === 'split'
+        && root.a.dir === root.b.dir
+        && root.a.dir !== root.dir
+    );
+}
+
+function alignCrosshairToSibling(root, newSplitId) {
+    if (!is2x2Crosshair(root)) return root;
+    if (root.a.id === newSplitId && root.b.id !== newSplitId) {
+        return { ...root, a: { ...root.a, ratio: root.b.ratio } };
+    }
+    if (root.b.id === newSplitId && root.a.id !== newSplitId) {
+        return { ...root, b: { ...root.b, ratio: root.a.ratio } };
+    }
+    return root;
+}
+
+function collapseAutoSplitForPane(node, paneId) {
+    if (!node || node.type === 'pane') return node;
+    if (node.autoCreatedFor === paneId) {
+        if (node.a.type === 'pane' && node.a.id === paneId) return node.b;
+        if (node.b.type === 'pane' && node.b.id === paneId) return node.a;
+    }
+    const nextA = collapseAutoSplitForPane(node.a, paneId);
+    const nextB = collapseAutoSplitForPane(node.b, paneId);
+    if (nextA !== node.a || nextB !== node.b) {
+        return { ...node, a: nextA, b: nextB };
+    }
+    return node;
+}
 
 export function clampRatio(r) {
     return Math.max(MIN_RATIO, Math.min(MAX_RATIO, r));
@@ -126,12 +181,18 @@ export function pruneIfAllEmpty(root) {
 }
 
 /**
- * Clears a single pane's session into an empty slot so sibling panes keep their exact size and
- * position. Returns null (empty workspace canvas) only when the last occupied session closes.
+ * Clears a single pane's session. If the pane's parent split was auto-created by clicking in the
+ * Sessions list (and not since resized or manually rearranged), collapses that split so its
+ * sibling restores its prior size; otherwise leaves an empty slot so sibling panes stay steady.
+ * Returns null (empty workspace canvas) only when the last occupied session closes.
  */
 export function clearPaneSession(root, paneId) {
     const target = findPaneById(root, paneId);
     if (!target) return root;
+    const collapsed = collapseAutoSplitForPane(root, target.id);
+    if (collapsed !== root) {
+        return pruneIfAllEmpty(collapsed);
+    }
     const next = replaceNode(root, target.id, { ...target, sessionId: null });
     return pruneIfAllEmpty(next);
 }
@@ -150,7 +211,14 @@ export function removeSessionFromLayout(root, sessionId) {
 export function setSplitRatio(root, splitId, ratio) {
     if (!root || root.type === 'pane') return root;
     const clamped = clampRatio(ratio);
-    if (root.id === splitId) return { ...root, ratio: clamped };
+    if (is2x2Crosshair(root) && (splitId === root.a.id || splitId === root.b.id)) {
+        return {
+            ...root,
+            a: { ...withoutAutoFlag(root.a), ratio: clamped },
+            b: { ...withoutAutoFlag(root.b), ratio: clamped },
+        };
+    }
+    if (root.id === splitId) return { ...withoutAutoFlag(root), ratio: clamped };
     return {
         ...root,
         a: setSplitRatio(root.a, splitId, clamped),
@@ -222,7 +290,8 @@ export function placeSessionInCanvasZone(sessionId, zone = 'full') {
  * Enforces the strict 2x2 (/4) invariant and keeps sibling panes steady when moving a tiled pane.
  * Returns { layout, paneId, swapped, capped }.
  */
-export function dropSessionOnPane(root, targetPaneId, sessionId, zone) {
+export function dropSessionOnPane(root, targetPaneId, sessionId, zone, opts = {}) {
+    const autoCreated = Boolean(opts.autoCreated);
     if (!root) {
         const res = placeSessionInCanvasZone(sessionId, zone === 'center' ? 'full' : zone);
         return { ...res, swapped: false, capped: false };
@@ -249,8 +318,9 @@ export function dropSessionOnPane(root, targetPaneId, sessionId, zone) {
         const first = (effectiveZone === 'left' || effectiveZone === 'top') ? target : empty;
         const second = (effectiveZone === 'left' || effectiveZone === 'top') ? empty : target;
         const split = makeSplit(dir, first, second);
+        const next = alignCrosshairToSibling(clearAutoFlags(replaceNode(root, target.id, split)), split.id);
         return {
-            layout: replaceNode(root, target.id, split),
+            layout: next,
             paneId: target.id,
             swapped: false,
             capped: false,
@@ -262,11 +332,11 @@ export function dropSessionOnPane(root, targetPaneId, sessionId, zone) {
         if (existing) {
             let next = replaceNode(root, target.id, { ...target, sessionId });
             next = replaceNode(next, existing.id, { ...existing, sessionId: null });
-            next = pruneIfAllEmpty(next);
+            next = pruneIfAllEmpty(clearAutoFlags(next));
             return { layout: next, paneId: target.id, swapped: true, capped: false };
         }
         const next = replaceNode(root, target.id, { ...target, sessionId });
-        return { layout: next, paneId: target.id, swapped: false, capped: false };
+        return { layout: autoCreated ? next : clearAutoFlags(next), paneId: target.id, swapped: false, capped: false };
     }
 
     // Center drop on an occupied pane replaces it (or swaps if dragged from another tiled pane).
@@ -276,17 +346,17 @@ export function dropSessionOnPane(root, targetPaneId, sessionId, zone) {
             const targetOldSession = target.sessionId;
             let next = replaceNode(root, target.id, { ...target, sessionId });
             next = replaceNode(next, existing.id, { ...existing, sessionId: targetOldSession });
-            return { layout: next, paneId: target.id, swapped: true, capped: wasCapped };
+            return { layout: clearAutoFlags(next), paneId: target.id, swapped: true, capped: wasCapped };
         }
         const next = replaceNode(root, target.id, { ...target, sessionId });
-        return { layout: next, paneId: target.id, swapped: false, capped: wasCapped };
+        return { layout: clearAutoFlags(next), paneId: target.id, swapped: false, capped: wasCapped };
     }
 
     // Allowed edge split: if dragged from another tiled pane, clear its source slot without resizing
     // siblings, then split the target along the allowed axis.
-    let base = root;
+    let base = autoCreated ? root : clearAutoFlags(root);
     if (existing) {
-        base = replaceNode(root, existing.id, { ...existing, sessionId: null });
+        base = replaceNode(base, existing.id, { ...existing, sessionId: null });
     }
 
     const liveTarget = findPaneById(base, target.id);
@@ -299,10 +369,11 @@ export function dropSessionOnPane(root, targetPaneId, sessionId, zone) {
     const dir = (effectiveZone === 'left' || effectiveZone === 'right') ? 'row' : 'col';
     const first = (effectiveZone === 'left' || effectiveZone === 'top') ? newPane : liveTarget;
     const second = (effectiveZone === 'left' || effectiveZone === 'top') ? liveTarget : newPane;
-    const split = makeSplit(dir, first, second);
+    const split = makeSplit(dir, first, second, 0.5, autoCreated ? newPane.id : null);
+    const replaced = alignCrosshairToSibling(replaceNode(base, liveTarget.id, split), split.id);
 
     return {
-        layout: pruneIfAllEmpty(replaceNode(base, liveTarget.id, split)),
+        layout: pruneIfAllEmpty(replaced),
         paneId: newPane.id,
         swapped: false,
         capped: false,
@@ -337,7 +408,7 @@ function placeNewSession(root, sessionId) {
             const preferred = allowed.includes('right') ? 'right'
                 : allowed.includes('bottom') ? 'bottom'
                 : allowed[0];
-            const res = dropSessionOnPane(root, candidate.id, sessionId, preferred);
+            const res = dropSessionOnPane(root, candidate.id, sessionId, preferred, { autoCreated: true });
             return { layout: res.layout, paneId: res.paneId, action: 'split' };
         }
     }

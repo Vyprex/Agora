@@ -315,6 +315,7 @@ function initialState() {
             updatedAt: now - 1 * MIN,
             backgroundTasks: [
                 { id: 'bg-1', kind: 'command', label: 'npm run test:integration -- --watch=false', startedAt: now - 3 * MIN },
+                { id: 'bg-1b', kind: 'command', label: 'docker compose -f compose.test.yml logs -f postgres', startedAt: now - 4 * MIN - 12 * 1000 },
                 { id: 'bg-2', kind: 'subagent', label: 'Typecheck watcher: packages/auth & gateway', startedAt: now - 95 * 1000 },
             ],
             filesInFolder: [
@@ -480,6 +481,23 @@ function initialState() {
                     output: longToolOutput,
                 },
                 {
+                    id: 'i-8b',
+                    kind: 'diff',
+                    time: now - 14 * MIN,
+                    file: 'packages/auth/src/cookie.ts',
+                    added: 5,
+                    removed: 1,
+                    lines: [
+                        '@@ -112,6 +112,10 @@ export function formatSessionCookie(id: string, secret: string, opts: CookieOpti',
+                        '-  return `sid=${id}.${secret}; Path=/; HttpOnly; SameSite=Lax`;',
+                        '+  const attrs = [`sid=${id}.${secret}`, "Path=/", "HttpOnly", "SameSite=Lax"];',
+                        '+  if (opts.secure) attrs.push("Secure");',
+                        '+  if (opts.maxAgeSec) attrs.push(`Max-Age=${opts.maxAgeSec}`);',
+                        '+  return attrs.join("; ");',
+                        ' }',
+                    ],
+                },
+                {
                     id: 'i-9',
                     kind: 'switch',
                     time: now - 11 * MIN,
@@ -521,8 +539,9 @@ function initialState() {
                         'Key guard in `packages/auth/src/cookie.ts`:',
                         '',
                         '```ts',
+                        'const auditMetadata = { familyId: row.familyId, rotatedAt: new Date(row.rotatedAt).toISOString(), graceWindowMs: GRACE_WINDOW_MS, peerIp: req.headers["x-forwarded-for"] ?? req.socket.remoteAddress };',
                         'if (!timingSafeEqualHex(row.secretHash, sha256Hex(parsed.secret))) {',
-                        '  await store.revokeFamily(row.familyId, "signature-mismatch");',
+                        '  await store.revokeFamily(row.familyId, "signature-mismatch", auditMetadata);',
                         '  return { ok: false, reason: "revoked" as const };',
                         '}',
                         '```',

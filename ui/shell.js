@@ -1,6 +1,5 @@
 // Calm house Top-bar desktop shell (60 px), Quick Jump dialog (Ctrl+K), and Quit confirmation.
 
-import { chooseFrom } from './house-kit/choosing.js';
 import { iconSvg } from './house-kit/icons.js';
 import { closeDialog, openDialog, say } from './house-kit/layers.js';
 import { accountStatusText, esc, isLiveSession, stateTone } from './format.js';
@@ -9,7 +8,7 @@ function headerMarkup(route, hasHealthWarn) {
     const healthDot = `<span class="ag-health-dot ${hasHealthWarn ? '' : 'is-hidden'}" title="A health check needs attention"></span>`;
 
     return `
-        <header class="hk-topbar ag-topbar-calm" data-shell-bar>
+        <header class="hk-topbar" data-shell-bar data-hk-give-way="words more search">
             <div class="hk-topbar-start">
                 <a class="hk-app-name" href="#sessions" data-route="sessions">Agora</a>
                 <nav class="hk-place-switch" aria-label="Main places">
@@ -22,6 +21,21 @@ function headerMarkup(route, hasHealthWarn) {
                         <span>Overview</span>
                     </a>
                 </nav>
+            </div>
+
+            <div class="hk-topbar-field">
+                <button
+                    type="button"
+                    class="hk-search hk-pill hk-opens"
+                    id="topbar-search-btn"
+                    data-dialog="quick-jump-dialog"
+                    aria-label="Jump to session, folder, or account"
+                    aria-keyshortcuts="Control+K"
+                >
+                    ${iconSvg('search')}
+                    <span>Jump to session, folder, or account…</span>
+                    <kbd class="ag-kbd ag-topbar-search-kbd" aria-hidden="true">Ctrl+K</kbd>
+                </button>
             </div>
 
             <div class="hk-topbar-end">
@@ -151,18 +165,21 @@ function mountShell(appEl, store, actions) {
         if (row.dataset.jumpSession) actions.openSession(row.dataset.jumpSession);
         else if (row.dataset.jumpRoute) actions.navigate(row.dataset.jumpRoute);
     };
-    if (jumpInput && jumpResults) {
-        chooseFrom(jumpInput, {
-            within: jumpResults,
-            row: '.ag-jump-row',
-            rows: () => [...jumpResults.querySelectorAll('.ag-jump-row')],
-            act: activateJumpRow,
-            leaveTo: jumpResults,
-        });
+    if (jumpResults) {
         jumpResults.addEventListener('click', e => {
             const row = e.target.closest('.ag-jump-row');
             if (row) activateJumpRow(row);
         });
+    }
+    if (jumpDialog && jumpInput) {
+        const obs = new MutationObserver(() => {
+            if (!jumpDialog.open) return;
+            jumpInput.value = '';
+            drawQuickJumpResults(appEl, store, '');
+            jumpInput.hkChooser?.choose(null);
+            requestAnimationFrame(() => jumpInput.focus());
+        });
+        obs.observe(jumpDialog, { attributes: true, attributeFilter: ['open'] });
     }
     jumpInput?.addEventListener('input', () => {
         drawQuickJumpResults(appEl, store, jumpInput.value);

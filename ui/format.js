@@ -123,10 +123,11 @@ export function computeSessionStats(session) {
             totalCacheRead += item.turnTokens.cacheRead || 0;
         }
         if (item.kind === 'diff') {
-            const prev = filesMap.get(item.file) ?? { file: item.file, added: 0, removed: 0, itemId: item.id };
+            const prev = filesMap.get(item.file) ?? { file: item.file, added: 0, removed: 0, itemId: item.id, itemIds: [] };
             prev.added += item.added || 0;
             prev.removed += item.removed || 0;
             prev.itemId = item.id;
+            prev.itemIds.push(item.id);
             filesMap.set(item.file, prev);
         }
         if (item.kind === 'plan') latestPlan = item;

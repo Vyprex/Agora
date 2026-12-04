@@ -90,8 +90,11 @@ const actions = {
                 if (state.ui.drawerOpen) expandBtn.setAttribute('tabindex', '-1');
                 else expandBtn.removeAttribute('tabindex');
             }
-            if (!state.ui.drawerOpen && focusWasInDrawer) {
-                expandBtn?.focus({ preventScroll: true });
+            if (!state.ui.drawerOpen) {
+                zone?.classList.remove('is-near');
+                if (focusWasInDrawer && document.activeElement instanceof HTMLElement) {
+                    document.activeElement.blur();
+                }
             } else if (state.ui.drawerOpen && focusWasOnExpand) {
                 collapseBtn?.focus({ preventScroll: true });
             }
@@ -212,6 +215,18 @@ const actions = {
         });
         (ui?.say ?? say)(`Created section "${clean}"`);
     },
+    renameSection(sectionId, newName, ui = null) {
+        const clean = String(newName ?? '').trim();
+        if (!clean) return;
+        let renamed = false;
+        store.update(s => {
+            const sec = s.ui.customSections?.find(x => x.id === sectionId);
+            if (!sec || sec.name === clean) return;
+            sec.name = clean;
+            renamed = true;
+        });
+        if (renamed) (ui?.say ?? say)(`Renamed section to "${clean}"`);
+    },
     deleteSection(sectionId) {
         let removed = null;
         let removedIndex = -1;
@@ -318,16 +333,38 @@ const actions = {
         });
         (ui?.say ?? say)('Session ended');
     },
-    toggleInspector(paneId) {
+    toggleInspector(paneId, rootEl = appEl) {
         if (!paneId) return;
-        store.update(s => {
-            if (!s.ui.inspectorOpenByPane) s.ui.inspectorOpenByPane = {};
-            const isPopout = paneId.startsWith('popout-');
-            const slotCount = countPanes(s.ui.layout);
-            const isMax = s.ui.maximizedPaneId === paneId;
-            const currentlyOpen = isInspectorOpenForPane(s, paneId, slotCount, isMax, isPopout);
-            s.ui.inspectorOpenByPane[paneId] = !currentlyOpen;
-        });
+        const state = store.get();
+        if (!state.ui.inspectorOpenByPane) state.ui.inspectorOpenByPane = {};
+        const isPopout = paneId.startsWith('popout-');
+        const slotCount = countPanes(state.ui.layout);
+        const isMax = state.ui.maximizedPaneId === paneId;
+        const nextOpen = !isInspectorOpenForPane(state, paneId, slotCount, isMax, isPopout);
+        state.ui.inspectorOpenByPane[paneId] = nextOpen;
+
+        const scope = rootEl ?? appEl;
+        const shell = scope?.querySelector?.(`[data-pane-root="${CSS.escape(paneId)}"]`);
+        if (shell) {
+            shell.classList.toggle('inspector-open', nextOpen);
+            const inspWrap = shell.querySelector('.ag-inspector-wrap');
+            if (inspWrap) {
+                const doc = shell.ownerDocument;
+                const focusWasInInsp = Boolean(inspWrap.contains(doc.activeElement));
+                inspWrap.inert = !nextOpen;
+                if (!nextOpen && focusWasInInsp && doc.activeElement instanceof HTMLElement) {
+                    doc.activeElement.blur();
+                }
+            }
+            const toggleBtn = shell.querySelector('.ag-pane-actions [data-act="toggle-inspector"]');
+            if (toggleBtn) {
+                toggleBtn.classList.toggle('ag-icon-lit', nextOpen);
+                toggleBtn.setAttribute('aria-pressed', String(nextOpen));
+                toggleBtn.title = nextOpen ? 'Hide inspector (Ctrl+I)' : 'Show inspector (Ctrl+I)';
+            }
+        } else {
+            store.update(() => {});
+        }
     },
     applyLayout(preset) {
         store.update(s => {

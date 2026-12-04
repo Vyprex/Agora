@@ -16,6 +16,7 @@ import {
     dropSessionOnPane,
     findPaneById,
     findPaneBySession,
+    is2x2Crosshair,
     listOccupiedPanes,
     placeSessionInCanvasZone,
     pruneIfAllEmpty,
@@ -305,6 +306,9 @@ export function renderSessionsScreen(container, store, actions) {
     const tiledIds = tiledSessionIds(state.ui.layout);
     const poppedIds = new Set(state.ui.poppedOutIds);
     const slotCount = countPanes(state.ui.layout);
+    const liveSessions = state.sessions.filter(isLiveSession);
+    const claudeCount = liveSessions.filter(s => s.cli === 'claude').length;
+    const agyCount = liveSessions.filter(s => s.cli === 'agy').length;
     const list = filteredLiveSessions(state);
     const groups = buildDrawerGroups(state, list);
     const needsCount = collectNeedsAttention(state).length;
@@ -358,9 +362,9 @@ export function renderSessionsScreen(container, store, actions) {
         </div>
 
         <hk-menu id="drawer-cli-menu" class="hk-menu" label="Filter by CLI" value="${esc(state.ui.sessionCliFilter)}">
-            <button type="button" data-value="all">All CLIs</button>
-            <button type="button" data-value="claude">Claude Code</button>
-            <button type="button" data-value="agy">agy</button>
+            <button type="button" data-value="all"><span>All CLIs</span><span class="hk-count hk-figures">${liveSessions.length}</span></button>
+            <button type="button" data-value="claude"><span>Claude Code</span><span class="hk-count hk-figures">${claudeCount}</span></button>
+            <button type="button" data-value="agy"><span>agy</span><span class="hk-count hk-figures">${agyCount}</span></button>
         </hk-menu>
 
         <hk-popover id="drawer-view-popover" class="hk-popover ag-view-popover" label="Customize view">
@@ -458,7 +462,7 @@ function renderDrawerGroup(group, state, accountsById, activeCountdowns, tiledId
                     ${group.draggableGroup ? `<span class="ag-group-grip" aria-hidden="true">${iconSvg('move-handle')}</span>` : ''}
                     <span class="ag-group-chev">${iconSvg(group.collapsed ? 'opens-screen' : 'opens-here')}</span>
                     ${group.kind === 'pinned' ? `<span class="ag-group-pin" aria-hidden="true">${pinSvg()}</span>` : ''}
-                    <span class="ag-group-name">${esc(group.label)}</span>
+                    <span class="ag-group-name" ${group.sectionId ? `data-section-name="${esc(group.sectionId)}"` : ''}>${esc(group.label)}</span>
                     <span class="hk-figures ag-group-count">${group.sessions.length}</span>
                 </button>
                 ${group.deletable ? `
@@ -647,7 +651,31 @@ function wireDrawerEvents(container, store, actions, groups) {
             });
         });
 
+        btn.addEventListener('contextmenu', e => {
+            if (e.shiftKey) return;
+            e.preventDefault();
+            const group = groups.find(g => g.key === groupKey);
+            if (!group) return;
+            openGroupContextMenu(group, { point: { x: e.clientX, y: e.clientY } }, btn, container, store, actions, groups);
+        });
+
         btn.addEventListener('keydown', e => {
+            if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+                e.preventDefault();
+                const group = groups.find(g => g.key === groupKey);
+                if (!group) return;
+                const rect = btn.getBoundingClientRect();
+                openGroupContextMenu(
+                    group,
+                    { point: { x: rect.left + Math.min(24, rect.width / 2), y: rect.top + rect.height / 2 } },
+                    btn,
+                    container,
+                    store,
+                    actions,
+                    groups
+                );
+                return;
+            }
             if (!e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
             const delta = e.key === 'ArrowUp' ? -1 : 1;
             if (btn.dataset.sectionHeader) {
@@ -1372,6 +1400,148 @@ function startDrawerInlineRename(container, sessionId, store, actions) {
     input.addEventListener('blur', () => finish(true));
 }
 
+function startSectionInlineRename(container, sectionId, store, actions) {
+    const nameEl = container.querySelector(`[data-section-name="${CSS.escape(sectionId)}"]`);
+    const sec = store.get().ui.customSections?.find(s => s.id === sectionId);
+    if (!nameEl || !sec) return;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'ag-drawer-rename-input ag-section-rename-input';
+    input.value = sec.name;
+    input.maxLength = 40;
+    input.setAttribute('aria-label', 'Rename section');
+    nameEl.replaceWith(input);
+    input.focus();
+    input.setSelectionRange(0, input.value.length, 'backward');
+    input.scrollLeft = 0;
+
+    let finished = false;
+    const finish = save => {
+        if (finished) return;
+        finished = true;
+        const val = input.value.trim();
+        if (save && val && val !== sec.name) {
+            actions.renameSection(sectionId, val);
+        } else {
+            store.update(() => {});
+        }
+    };
+
+    input.addEventListener('click', e => e.stopPropagation());
+    input.addEventListener('pointerdown', e => e.stopPropagation());
+    input.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+}
+
+function openGroupContextMenu(group, where, opener, container, store, actions, groups) {
+    const menu = container.querySelector('#ag-drawer-context-menu');
+    if (!menu) return;
+    if (isOpen(menu)) close(menu, 'cancel');
+
+    const sectionIds = (store.get().ui.customSections ?? []).map(s => s.id);
+    const projectKeys = groups.filter(g => g.kind === 'project').map(g => g.projectKey);
+    const orderList = group.kind === 'section' ? sectionIds : group.kind === 'project' ? projectKeys : [];
+    const curId = group.kind === 'section' ? group.sectionId : group.kind === 'project' ? group.projectKey : null;
+    const curIdx = curId != null ? orderList.indexOf(curId) : -1;
+    const canMoveUp = curIdx > 0;
+    const canMoveDown = curIdx >= 0 && curIdx < orderList.length - 1;
+
+    menu.setAttribute('aria-label', `Actions for ${group.label}`);
+    menu.innerHTML = `
+        ${group.kind === 'section' ? `
+            <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-gctx="rename">
+                ${iconSvg('edit')}
+                <span>Rename section</span>
+            </button>
+        ` : ''}
+        <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-gctx="toggle-collapse">
+            ${iconSvg(group.collapsed ? 'opens-here' : 'opens-screen')}
+            <span>${group.collapsed ? 'Expand group' : 'Collapse group'}</span>
+        </button>
+        ${(group.kind === 'section' || group.kind === 'project') && orderList.length > 1 ? `
+            <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-gctx="move-up" ${canMoveUp ? '' : 'disabled'}>
+                ${iconSvg('previous')}
+                <span>Move up</span>
+                <kbd class="ag-kbd ag-push-end">Shift+↑</kbd>
+            </button>
+            <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-gctx="move-down" ${canMoveDown ? '' : 'disabled'}>
+                ${iconSvg('next')}
+                <span>Move down</span>
+                <kbd class="ag-kbd ag-push-end">Shift+↓</kbd>
+            </button>
+        ` : ''}
+        <hr class="ag-pop-sep">
+        <button type="button" class="hk-menu-item ag-pop-menu-item" role="menuitem" data-gctx="new-section">
+            ${iconSvg('add')}
+            <span>New section…</span>
+        </button>
+        ${group.kind === 'section' ? `
+            <hr class="ag-pop-sep">
+            <button type="button" class="hk-menu-item ag-pop-menu-item danger" role="menuitem" data-gctx="delete-section">
+                ${iconSvg('close')}
+                <span>Delete section</span>
+            </button>
+        ` : ''}
+    `;
+
+    menu.onclick = e => {
+        const item = e.target.closest('[data-gctx]');
+        if (!item || item.disabled) return;
+        const act = item.dataset.gctx;
+        close(menu, 'pick');
+        if (act === 'rename' && group.sectionId) {
+            startSectionInlineRename(container, group.sectionId, store, actions);
+        } else if (act === 'toggle-collapse') {
+            store.update(s => {
+                if (group.kind === 'section' && group.sectionId) {
+                    const sec = s.ui.customSections?.find(x => x.id === group.sectionId);
+                    if (sec) sec.collapsed = !sec.collapsed;
+                } else {
+                    if (!s.ui.collapsedGroups) s.ui.collapsedGroups = {};
+                    s.ui.collapsedGroups[group.key] = !s.ui.collapsedGroups[group.key];
+                }
+            });
+        } else if ((act === 'move-up' || act === 'move-down') && curId != null) {
+            const delta = act === 'move-up' ? -1 : 1;
+            const next = shiftIdInList(orderList, curId, delta);
+            if (!next) return;
+            if (group.kind === 'section') {
+                store.update(s => {
+                    const byId = new Map(s.ui.customSections.map(x => [x.id, x]));
+                    s.ui.customSections = next.map(id => byId.get(id)).filter(Boolean);
+                });
+            } else if (group.kind === 'project') {
+                store.update(s => { s.ui.projectGroupOrder = next; });
+            }
+        } else if (act === 'new-section') {
+            actions.promptNewSection(null);
+        } else if (act === 'delete-section' && group.sectionId) {
+            actions.deleteSection(group.sectionId);
+        }
+    };
+
+    menu.onkeydown = e => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+        const items = [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+        if (!items.length) return;
+        e.preventDefault();
+        const at = items.indexOf(document.activeElement);
+        let next = 0;
+        if (e.key === 'ArrowDown') next = at < 0 ? 0 : (at + 1) % items.length;
+        else if (e.key === 'ArrowUp') next = at <= 0 ? items.length - 1 : at - 1;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = items.length - 1;
+        items[next]?.focus();
+    };
+
+    menu.openAt(where, opener);
+}
+
 function openRowContextMenu(sessionId, where, opener, container, store, actions) {
     const menu = container.querySelector('#ag-drawer-context-menu');
     if (!menu) return;
@@ -1385,6 +1555,7 @@ function openRowContextMenu(sessionId, where, opener, container, store, actions)
     const isTiled = tiledSessionIds(state.ui.layout).has(sessionId);
     const isPopped = state.ui.poppedOutIds.includes(sessionId);
     const sections = Array.isArray(state.ui.customSections) ? state.ui.customSections : [];
+    const curSecName = sections.find(sec => sec.id === session.sectionId)?.name ?? 'None';
 
     menu.setAttribute('aria-label', `Actions for ${session.title}`);
     menu.innerHTML = `
@@ -1410,14 +1581,31 @@ function openRowContextMenu(sessionId, where, opener, container, store, actions)
 
         <hr class="ag-pop-sep">
 
-        <div class="ag-ctx-menu-section">
-            <div class="ag-pop-label">Move to section</div>
-            <div class="ag-section-chips">
-                <button type="button" class="ag-section-chip ${!session.sectionId ? 'is-active' : ''}" data-ctx-section="">None</button>
-                ${sections.map(sec => `
-                    <button type="button" class="ag-section-chip ${session.sectionId === sec.id ? 'is-active' : ''}" data-ctx-section="${esc(sec.id)}">${esc(sec.name)}</button>
-                `).join('')}
-                <button type="button" class="ag-section-chip ag-section-new" data-ctx="new-section">+ New…</button>
+        <div class="ag-submenu-wrap" data-ctx-section-wrap>
+            <button type="button" class="hk-menu-item ag-pop-menu-item ag-submenu-trigger" role="menuitem" data-ctx-section-trigger aria-haspopup="menu" aria-expanded="false">
+                <span class="ag-submenu-trigger-label">Section</span>
+                <span class="ag-submenu-trigger-val ag-truncate">${esc(curSecName)}</span>
+                <span class="ag-submenu-trigger-chev" aria-hidden="true">${iconSvg('opens-screen')}</span>
+            </button>
+            <div class="ag-submenu-flyout" data-ctx-section-flyout role="menu" aria-label="Move to section">
+                <button type="button" class="hk-menu-item ag-submenu-option" role="menuitemradio" aria-checked="${!session.sectionId}" data-ctx-section="">
+                    <span class="ag-model-option-label">None</span>
+                    ${!session.sectionId ? `<span class="ag-model-check" aria-hidden="true">${iconSvg('done')}</span>` : ''}
+                </button>
+                ${sections.map(sec => {
+                    const isCur = session.sectionId === sec.id;
+                    return `
+                        <button type="button" class="hk-menu-item ag-submenu-option" role="menuitemradio" aria-checked="${isCur}" data-ctx-section="${esc(sec.id)}">
+                            <span class="ag-model-option-label">${esc(sec.name)}</span>
+                            ${isCur ? `<span class="ag-model-check" aria-hidden="true">${iconSvg('done')}</span>` : ''}
+                        </button>
+                    `;
+                }).join('')}
+                <hr class="ag-model-sep-line">
+                <button type="button" class="hk-menu-item ag-submenu-option" role="menuitem" data-ctx="new-section">
+                    ${iconSvg('add')}
+                    <span class="ag-model-option-label">New section…</span>
+                </button>
             </div>
         </div>
 
@@ -1442,11 +1630,69 @@ function openRowContextMenu(sessionId, where, opener, container, store, actions)
         </button>
     `;
 
+    const secWrap = menu.querySelector('[data-ctx-section-wrap]');
+    const secTrigger = menu.querySelector('[data-ctx-section-trigger]');
+    const secFlyout = menu.querySelector('[data-ctx-section-flyout]');
+    let flyTimer = 0;
+
+    const closeFlyout = () => {
+        if (flyTimer) { window.clearTimeout(flyTimer); flyTimer = 0; }
+        secWrap?.classList.remove('is-open');
+        secTrigger?.setAttribute('aria-expanded', 'false');
+    };
+
+    const openFlyout = () => {
+        if (flyTimer) { window.clearTimeout(flyTimer); flyTimer = 0; }
+        if (!secWrap || !secTrigger || !secFlyout) return;
+        secWrap.classList.add('is-open');
+        secTrigger.setAttribute('aria-expanded', 'true');
+        secFlyout.dataset.side = 'right';
+        secFlyout.style.top = '';
+        secFlyout.style.transform = '';
+
+        const popRect = menu.getBoundingClientRect();
+        const flyRect = secFlyout.getBoundingClientRect();
+        const vw = document.documentElement.clientWidth;
+        const vh = window.innerHeight;
+        const rightRoom = vw - 8 - (popRect.right + 10);
+        const leftRoom = popRect.left - 10 - 8;
+        if (flyRect.width > rightRoom && leftRoom >= rightRoom) {
+            secFlyout.dataset.side = 'left';
+        }
+        const nextRect = secFlyout.getBoundingClientRect();
+        let shiftX = 0;
+        if (nextRect.right > vw - 8) shiftX = -Math.ceil(nextRect.right - (vw - 8));
+        else if (nextRect.left < 8) shiftX = Math.ceil(8 - nextRect.left);
+        if (shiftX) secFlyout.style.transform = `translateX(${shiftX}px)`;
+        let shiftY = 0;
+        if (nextRect.bottom > vh - 8) shiftY = -Math.ceil(nextRect.bottom - (vh - 8));
+        if (nextRect.top + shiftY < 8) shiftY += Math.ceil(8 - (nextRect.top + shiftY));
+        if (shiftY) secFlyout.style.top = `${-6 + shiftY}px`;
+    };
+
+    const scheduleCloseFlyout = () => {
+        if (flyTimer) window.clearTimeout(flyTimer);
+        flyTimer = window.setTimeout(closeFlyout, 160);
+    };
+
+    if (secWrap && secTrigger && secFlyout) {
+        secWrap.addEventListener('pointerenter', openFlyout);
+        secWrap.addEventListener('pointerleave', scheduleCloseFlyout);
+        secTrigger.addEventListener('click', e => {
+            e.stopPropagation();
+            if (secWrap.classList.contains('is-open')) closeFlyout();
+            else openFlyout();
+        });
+        for (const other of menu.querySelectorAll(':scope > [role="menuitem"]')) {
+            other.addEventListener('pointerenter', closeFlyout);
+        }
+    }
+
     menu.onclick = e => {
-        const secChip = e.target.closest('[data-ctx-section]');
-        if (secChip) {
+        const secOpt = e.target.closest('[data-ctx-section]');
+        if (secOpt) {
             close(menu, 'pick');
-            actions.moveSessionToSection(sessionId, secChip.dataset.ctxSection || null);
+            actions.moveSessionToSection(sessionId, secOpt.dataset.ctxSection || null);
             return;
         }
         const item = e.target.closest('[data-ctx]');
@@ -1468,8 +1714,32 @@ function openRowContextMenu(sessionId, where, opener, container, store, actions)
     };
 
     menu.onkeydown = e => {
+        const flyOpen = Boolean(secWrap?.classList.contains('is-open'));
+        const inFlyout = Boolean(secFlyout && secFlyout.contains(document.activeElement));
+
+        if (e.key === 'Escape' && flyOpen) {
+            e.preventDefault();
+            e.stopPropagation();
+            closeFlyout();
+            secTrigger?.focus({ preventScroll: true });
+            return;
+        }
+        if (e.key === 'ArrowRight' && secTrigger && document.activeElement === secTrigger) {
+            e.preventDefault();
+            openFlyout();
+            (secFlyout?.querySelector('[aria-checked="true"]') ?? secFlyout?.querySelector('[role="menuitemradio"], [role="menuitem"]'))?.focus({ preventScroll: true });
+            return;
+        }
+        if (e.key === 'ArrowLeft' && flyOpen) {
+            e.preventDefault();
+            closeFlyout();
+            secTrigger?.focus({ preventScroll: true });
+            return;
+        }
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-        const items = [...menu.querySelectorAll('[role="menuitem"]')];
+        const items = inFlyout
+            ? [...secFlyout.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')]
+            : [...menu.querySelectorAll(':scope > [role="menuitem"], [data-ctx-section-trigger]')];
         if (!items.length) return;
         e.preventDefault();
         const at = items.indexOf(document.activeElement);
@@ -1699,18 +1969,40 @@ function applySplitGrid(splitEl, dir, ratio) {
 }
 
 function wireSplitter(divider, splitEl, node, store, actions) {
+    const getCrosshairPeer = () => {
+        const layout = store.get().ui.layout;
+        if (!is2x2Crosshair(layout)) return null;
+        if (node.id !== layout.a.id && node.id !== layout.b.id) return null;
+        const peerId = node.id === layout.a.id ? layout.b.id : layout.a.id;
+        const canvas = splitEl.closest('#ag-canvas');
+        if (!canvas) return null;
+        const peerSplit = canvas.querySelector(`.ag-split-node[data-split-id="${CSS.escape(peerId)}"]`);
+        const peerDivider = canvas.querySelector(`.ag-splitter[data-splitter-id="${CSS.escape(peerId)}"]`);
+        return peerSplit ? { splitEl: peerSplit, divider: peerDivider } : null;
+    };
+
+    const syncGrid = ratio => {
+        applySplitGrid(splitEl, node.dir, ratio);
+        const pct = String(Math.round(ratio * 100));
+        divider.setAttribute('aria-valuenow', pct);
+        const peer = getCrosshairPeer();
+        if (peer) {
+            applySplitGrid(peer.splitEl, node.dir, ratio);
+            peer.divider?.setAttribute('aria-valuenow', pct);
+        }
+    };
+
     const commitRatio = next => {
         const clamped = clampRatio(next);
         if (Math.abs(clamped - node.ratio) < 0.001) return;
-        applySplitGrid(splitEl, node.dir, clamped);
-        divider.setAttribute('aria-valuenow', String(Math.round(clamped * 100)));
+        syncGrid(clamped);
         pendingFocusSelector = `.ag-splitter[data-splitter-id="${CSS.escape(node.id)}"]`;
         store.update(s => { s.ui.layout = setSplitRatio(s.ui.layout, node.id, clamped); });
     };
 
     divider.addEventListener('dblclick', () => {
         if (Math.abs(node.ratio - 0.5) < 0.001) return;
-        divider.setAttribute('aria-valuenow', '50');
+        syncGrid(0.5);
         store.update(s => { s.ui.layout = setSplitRatio(s.ui.layout, node.id, 0.5); });
     });
 
@@ -1740,13 +2032,13 @@ function wireSplitter(divider, splitEl, node, store, actions) {
                 if (Math.abs(curPos - startPos) < 2) return;
                 moved = true;
                 divider.classList.add('is-dragging');
+                getCrosshairPeer()?.divider?.classList.add('is-dragging');
             }
             const raw = node.dir === 'row'
                 ? (ev.clientX - rect.left) / Math.max(1, rect.width)
                 : (ev.clientY - rect.top) / Math.max(1, rect.height);
             latestRatio = clampRatio(raw);
-            applySplitGrid(splitEl, node.dir, latestRatio);
-            divider.setAttribute('aria-valuenow', String(Math.round(latestRatio * 100)));
+            syncGrid(latestRatio);
         };
         let finished = false;
         const cleanupSplit = (commit) => {
@@ -1754,9 +2046,13 @@ function wireSplitter(divider, splitEl, node, store, actions) {
             finished = true;
             activeInteractionCleanups.delete(cancelSplit);
             divider.classList.remove('is-dragging');
+            getCrosshairPeer()?.divider?.classList.remove('is-dragging');
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
             window.removeEventListener('pointercancel', onCancel);
+            if (!commit && moved) {
+                syncGrid(initialRatio);
+            }
             if (commit && moved && latestRatio !== initialRatio) {
                 store.update(s => { s.ui.layout = setSplitRatio(s.ui.layout, node.id, latestRatio); });
             }
