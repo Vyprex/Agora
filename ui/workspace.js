@@ -439,18 +439,19 @@ function placeNewSession(root, sessionId, { split = false } = {}) {
 
 /**
  * Handles clicking a session row in the Sessions list (no explicit pane focus):
- * - Already open in multi-pane mode (2+ occupied panes, plain click or Ctrl+Click) -> hides it
- *   via `clearPaneSession` (leaving an empty slot for deliberate layouts, or collapsing an
- *   auto-split so its sibling restores its prior size) and returns 'hidden'.
- * - Already open in 1-pane mode -> keeps it open and returns 'already-open' so the UI pulses its
- *   pane.
+ * - Already open on Ctrl+Click (any pane count) or on plain click in multi-pane mode (2+ occupied
+ *   panes) -> hides it via `clearPaneSession` (leaving an empty slot for deliberate layouts,
+ *   collapsing an auto-split so its sibling restores its prior size, or returning to the empty
+ *   canvas when the last session hides) and returns 'hidden'.
+ * - Already open on plain click when it is the only occupied pane -> keeps it open and returns
+ *   'already-open' so the UI pulses its pane.
  * - Not open -> switches in 1-pane mode, fills an empty slot in multi-pane mode, or leaves
  *   occupied multi-pane layouts steady (unless `split: true` via Ctrl+Click / "Open in split").
  */
 export function clickSessionInList(root, sessionId, opts = {}) {
     const existing = findPaneBySession(root, sessionId);
     if (existing) {
-        if (countOccupiedPanes(root) >= 2) {
+        if (opts.split || countOccupiedPanes(root) >= 2) {
             return {
                 layout: clearPaneSession(root, existing.id),
                 paneId: null,
