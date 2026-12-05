@@ -19,21 +19,36 @@ const HASH_COMMENT_LANGS = new Set([
     'conf', 'dockerfile', 'makefile', 'perl', 'r', 'powershell', 'ps1',
 ]);
 
+const PLAIN_LANGS = new Set([
+    '', 'text', 'txt', 'plain', 'plaintext', 'log', 'output', 'console',
+]);
+
 /** Lightweight syntax tinting over already-plain source text (escaped before wrapping). */
 export function highlightCode(raw, lang = '') {
-    const cleanLang = (lang || '').toLowerCase();
+    const cleanLang = (lang || '').trim().split(/\s+/)[0].toLowerCase();
     if (!raw) return '';
+    if (PLAIN_LANGS.has(cleanLang)) return esc(raw);
     if (cleanLang === 'diff') {
         return raw.split('\n').map(line => {
-            const cls = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : '';
+            let cls = '';
+            if (line.startsWith('@@')) cls = 'hunk';
+            else if (
+                line.startsWith('diff --git ')
+                || line.startsWith('index ')
+                || line.startsWith('--- ')
+                || line.startsWith('+++ ')
+                || line.startsWith('\\ No newline')
+            ) cls = 'meta';
+            else if (line.startsWith('+')) cls = 'add';
+            else if (line.startsWith('-')) cls = 'del';
             return `<span class="ag-diff-line ${cls}">${esc(line)}</span>`;
         }).join('\n');
     }
 
     const allowHashComments = HASH_COMMENT_LANGS.has(cleanLang);
     const tokenRe = allowHashComments
-        ? /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:[._]\d+)*\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g
-        : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:[._]\d+)*\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+        ? /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|(?<![A-Za-z0-9_])'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\b\d+(?:[._]\d+)*\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g
+        : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|(?<![A-Za-z0-9_])'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\b\d+(?:[._]\d+)*\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
     let out = '';
     let last = 0;
     let m;
@@ -58,10 +73,72 @@ export function highlightCode(raw, lang = '') {
 }
 
 function formatEmphasis(str) {
-    return str
-        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
-        .replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    let out = str
+        .replace(/\*\*\*(?!\s)((?:(?!\*\*\*).)+?)(?<!\s)\*\*\*/g, '<strong><em>$1</em></strong>')
+        .replace(/\*\*(?!\s)((?:(?!\*\*).)+?)(?<!\s)\*\*/g, (_, inner) => `<strong>${formatEmphasis(inner)}</strong>`)
+        .replace(/(?<![*\w])\*(?!\s)((?:[^*\n]|(?<=\w)\*(?=\w))+?)(?<!\s)\*(?!\*)/g, '<em>$1</em>')
+        .replace(/~~(?!\s)((?:(?!~~)[^\n])+?)(?<!\s)~~/g, '<del>$1</del>');
+    return out;
+}
+
+/** Scans [label](https://...) links supporting balanced parentheses inside URLs. */
+function replaceLinksWithSlots(s, slots) {
+    let out = '';
+    let i = 0;
+    while (i < s.length) {
+        if (s[i] !== '[') {
+            out += s[i++];
+            continue;
+        }
+        // Find matching closing ']' on the same line.
+        let closeBracket = -1;
+        let bDepth = 1;
+        for (let j = i + 1; j < s.length; j++) {
+            if (s[j] === '\n') break;
+            if (s[j] === '[') bDepth++;
+            else if (s[j] === ']') {
+                bDepth--;
+                if (bDepth === 0) {
+                    closeBracket = j;
+                    break;
+                }
+            }
+        }
+        if (closeBracket === -1 || s[closeBracket + 1] !== '(') {
+            out += s[i++];
+            continue;
+        }
+        const urlStart = closeBracket + 2;
+        const rest = s.slice(urlStart);
+        if (!/^https?:\/\//.test(rest)) {
+            out += s[i++];
+            continue;
+        }
+        let closeParen = -1;
+        let pDepth = 1;
+        for (let j = urlStart; j < s.length; j++) {
+            const ch = s[j];
+            if (ch === '\n' || /\s/.test(ch)) break;
+            if (ch === '(') pDepth++;
+            else if (ch === ')') {
+                pDepth--;
+                if (pDepth === 0) {
+                    closeParen = j;
+                    break;
+                }
+            }
+        }
+        if (closeParen === -1) {
+            out += s[i++];
+            continue;
+        }
+        const label = s.slice(i + 1, closeBracket);
+        const url = s.slice(urlStart, closeParen);
+        const idx = slots.push(`<a class="ag-md-link" href="${url}" target="_blank" rel="noopener noreferrer">${formatEmphasis(label)}</a>`) - 1;
+        out += `\u0000${idx}\u0000`;
+        i = closeParen + 1;
+    }
+    return out;
 }
 
 function renderInline(text) {
@@ -72,11 +149,8 @@ function renderInline(text) {
         return `\u0000${idx}\u0000`;
     });
 
-    // Links: [label](https://... or http://...)
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
-        const idx = slots.push(`<a class="ag-md-link" href="${url}" target="_blank" rel="noopener noreferrer">${formatEmphasis(label)}</a>`) - 1;
-        return `\u0000${idx}\u0000`;
-    });
+    // Links: [label](https://... or http://...) with balanced parentheses in URLs.
+    s = replaceLinksWithSlots(s, slots);
     // Strong, emphasis, strikethrough.
     s = formatEmphasis(s);
 
@@ -116,8 +190,76 @@ function isTableDivider(line) {
     return /^\s*\|[\s:|-]+\|\s*$/.test(line);
 }
 
+/** Splits Markdown table cells on unescaped pipes outside inline backtick code spans. */
 function splitTableCells(line) {
-    return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    let inner = line.trim();
+    if (inner.startsWith('|')) inner = inner.slice(1);
+    if (inner.endsWith('|') && !inner.endsWith('\\|')) inner = inner.slice(0, -1);
+
+    const cells = [];
+    let cur = '';
+    let inCode = false;
+    for (let i = 0; i < inner.length; i++) {
+        const ch = inner[i];
+        if (ch === '\\' && inner[i + 1] === '|' && !inCode) {
+            cur += '|';
+            i++;
+            continue;
+        }
+        if (ch === '`') {
+            inCode = !inCode;
+            cur += ch;
+            continue;
+        }
+        if (ch === '|' && !inCode) {
+            cells.push(cur.trim());
+            cur = '';
+            continue;
+        }
+        cur += ch;
+    }
+    cells.push(cur.trim());
+    return cells;
+}
+
+/** Splits source into prose and line-anchored fenced code blocks (backticks and tildes). */
+function splitFencedBlocks(raw) {
+    const lines = raw.split('\n');
+    const parts = [];
+    let proseBuf = [];
+    let i = 0;
+
+    const flushProse = () => {
+        if (proseBuf.length) {
+            parts.push({ kind: 'prose', text: proseBuf.join('\n') });
+            proseBuf = [];
+        }
+    };
+
+    while (i < lines.length) {
+        const openMatch = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/.exec(lines[i]);
+        const isValidOpen = openMatch && !(openMatch[1][0] === '`' && openMatch[2].includes('`'));
+        if (!isValidOpen) {
+            proseBuf.push(lines[i]);
+            i++;
+            continue;
+        }
+        flushProse();
+        const fenceChar = openMatch[1][0];
+        const fenceLen = openMatch[1].length;
+        const lang = openMatch[2].trim();
+        const closeRe = new RegExp(`^[ \\t]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !closeRe.test(lines[i])) {
+            codeLines.push(lines[i]);
+            i++;
+        }
+        if (i < lines.length) i++; // consume closing fence
+        parts.push({ kind: 'code', lang, code: codeLines.join('\n') });
+    }
+    flushProse();
+    return parts;
 }
 
 /** Renders Markdown text into safe structured HTML for the session conversation stream. */
@@ -125,31 +267,72 @@ export function renderMarkdown(source) {
     const raw = String(source ?? '').replace(/\r\n/g, '\n');
     if (!raw.trim()) return '';
 
-    // Split out fenced code blocks first so their contents are never parsed as prose.
-    const parts = [];
-    const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
-    let last = 0;
-    let m;
-    while ((m = fenceRe.exec(raw)) !== null) {
-        if (m.index > last) parts.push({ kind: 'prose', text: raw.slice(last, m.index) });
-        parts.push({ kind: 'code', lang: m[1].trim(), code: m[2] });
-        last = fenceRe.lastIndex;
-    }
-    if (last < raw.length) {
-        const tail = raw.slice(last);
-        const unclosed = /^([\s\S]*?)```([^\n`]*)\n([\s\S]*)$/.exec(tail);
-        if (unclosed) {
-            if (unclosed[1]) parts.push({ kind: 'prose', text: unclosed[1] });
-            parts.push({ kind: 'code', lang: unclosed[2].trim(), code: unclosed[3] });
-        } else {
-            parts.push({ kind: 'prose', text: tail });
-        }
-    }
-
+    const parts = splitFencedBlocks(raw);
     return parts.map(part => {
         if (part.kind === 'code') return renderCodeBlock(part.lang, part.code);
         return renderProse(part.text);
     }).join('');
+}
+
+function lineIndent(line) {
+    let count = 0;
+    for (let i = 0; i < line.length; i++) {
+        if (line[i] === ' ') count++;
+        else if (line[i] === '\t') count += 2;
+        else break;
+    }
+    return count;
+}
+
+function matchListMarker(line) {
+    const ul = /^([ \t]*)([-*•])\s+(.*)$/.exec(line);
+    if (ul) return { type: 'ul', indent: lineIndent(ul[1]), text: ul[3] };
+    const ol = /^([ \t]*)(\d+)\.\s+(.*)$/.exec(line);
+    if (ol) return { type: 'ol', indent: lineIndent(ol[1]), text: ol[3] };
+    return null;
+}
+
+function renderListBlock(lines, startIdx) {
+    const first = matchListMarker(lines[startIdx]);
+    if (!first) return { html: '', nextIdx: startIdx };
+
+    const listType = first.type;
+    const baseIndent = first.indent;
+    const itemsHtml = [];
+    let i = startIdx;
+
+    while (i < lines.length) {
+        const cur = matchListMarker(lines[i]);
+        if (!cur || cur.indent !== baseIndent || cur.type !== listType) break;
+        const itemLines = [cur.text];
+        const nestedChunks = [];
+        i++;
+
+        while (i < lines.length) {
+            if (!lines[i].trim()) break;
+            const nextMarker = matchListMarker(lines[i]);
+            if (nextMarker) {
+                if (nextMarker.indent > baseIndent) {
+                    const nested = renderListBlock(lines, i);
+                    nestedChunks.push(nested.html);
+                    i = nested.nextIdx;
+                    continue;
+                }
+                break;
+            }
+            if (lineIndent(lines[i]) > baseIndent) {
+                itemLines.push(lines[i].trim());
+                i++;
+                continue;
+            }
+            break;
+        }
+        itemsHtml.push(`<li>${itemLines.map(renderInline).join('<br>')}${nestedChunks.join('')}</li>`);
+    }
+
+    const tag = listType === 'ol' ? 'ol' : 'ul';
+    const cls = listType === 'ol' ? 'ag-md-list ag-md-ol' : 'ag-md-list';
+    return { html: `<${tag} class="${cls}">${itemsHtml.join('')}</${tag}>`, nextIdx: i };
 }
 
 function renderProse(text) {
@@ -199,36 +382,22 @@ function renderProse(text) {
             continue;
         }
 
-        // Blockquote
+        // Blockquote (recursive, supporting nested quotes, lists, headings, and code blocks)
         if (/^\s*>\s?/.test(line)) {
             const qLines = [];
             while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
                 qLines.push(lines[i].replace(/^\s*>\s?/, ''));
                 i++;
             }
-            out.push(`<blockquote class="ag-md-quote">${qLines.map(renderInline).join('<br>')}</blockquote>`);
+            out.push(`<blockquote class="ag-md-quote">${renderMarkdown(qLines.join('\n'))}</blockquote>`);
             continue;
         }
 
-        // Unordered list
-        if (/^\s*[-*•]\s+/.test(line)) {
-            const items = [];
-            while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
-                items.push(lines[i].replace(/^\s*[-*•]\s+/, ''));
-                i++;
-            }
-            out.push(`<ul class="ag-md-list">${items.map(it => `<li>${renderInline(it)}</li>`).join('')}</ul>`);
-            continue;
-        }
-
-        // Ordered list
-        if (/^\s*\d+\.\s+/.test(line)) {
-            const items = [];
-            while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-                items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
-                i++;
-            }
-            out.push(`<ol class="ag-md-list ag-md-ol">${items.map(it => `<li>${renderInline(it)}</li>`).join('')}</ol>`);
+        // Unordered or ordered list (supporting nested sub-lists)
+        if (matchListMarker(line)) {
+            const parsed = renderListBlock(lines, i);
+            out.push(parsed.html);
+            i = parsed.nextIdx;
             continue;
         }
 
@@ -238,8 +407,7 @@ function renderProse(text) {
             i < lines.length
             && lines[i].trim()
             && !/^(#{1,6})\s+/.test(lines[i].trim())
-            && !/^\s*[-*•]\s+/.test(lines[i])
-            && !/^\s*\d+\.\s+/.test(lines[i])
+            && !matchListMarker(lines[i])
             && !/^\s*>\s?/.test(lines[i])
             && !/^\s*([-*_])\1{2,}\s*$/.test(lines[i])
             && !(isTableRow(lines[i]) && i + 1 < lines.length && isTableDivider(lines[i + 1]))

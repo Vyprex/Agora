@@ -29,13 +29,16 @@ import {
 import { renderMarkdown } from './markdown.js';
 import { findPointerReorderTarget, flipAnimate, isReducedMotion } from './reorder.js';
 
-const expandedItems = new Set();
-const expandedDiffs = new Set();
-const expandedGroups = new Set();
+const itemFoldOverrides = new Map(); // itemId -> boolean
+const diffFoldOverrides = new Map(); // diffId -> boolean
+const groupFoldOverrides = new Map(); // groupId -> boolean
+const questionDrafts = new Map(); // `${sessionId}:${itemId}` -> string
+const questionMultiDrafts = new Map(); // `${sessionId}:${itemId}` -> Set<string>
 const composerDrafts = new Map();
 const composerAttachments = new Map();
-const findStates = new Map(); // paneId -> { open, query, activeIndex }
+const findStates = new Map(); // paneId -> { open, query, activeIndex, sessionId, returnFocusEl, autoExpandedQuery }
 const findRangesByPane = new Map(); // paneId -> { doc, streamInner, allRanges, currentRange }
+const paneContextById = new Map(); // paneId -> { sessionId, store }
 const scrollStateByPane = new Map(); // paneId -> { sessionId, atBottom, scrollTop }
 const pendingInspectorFocusByPane = new Map(); // paneId -> cardId
 const hostAbortControllers = new WeakMap();
@@ -45,16 +48,20 @@ const AT_BOTTOM_THRESHOLD = 48;
 const scrollBehavior = () => (isReducedMotion() ? 'auto' : 'smooth');
 const canSendSession = sess => Boolean(sess && !['ended', 'in-terminal', 'stopped-restart', 'stopped-limit'].includes(sess.state));
 const canSwitchSession = sess => Boolean(sess && !['ended', 'in-terminal', 'stopped-restart'].includes(sess.state));
+const isFoldOpen = (map, id, defaultOpen) => (map.has(id) ? map.get(id) : defaultOpen);
 
 /** Clears transient per-pane/per-session UI state when prototype data resets. */
 export function resetSessionViewState() {
-    expandedItems.clear();
-    expandedDiffs.clear();
-    expandedGroups.clear();
+    itemFoldOverrides.clear();
+    diffFoldOverrides.clear();
+    groupFoldOverrides.clear();
+    questionDrafts.clear();
+    questionMultiDrafts.clear();
     composerDrafts.clear();
     composerAttachments.clear();
     findStates.clear();
     findRangesByPane.clear();
+    paneContextById.clear();
     scrollStateByPane.clear();
     pendingInspectorFocusByPane.clear();
     pruneFindHighlights(document);
@@ -198,39 +205,93 @@ function groupBackgroundTasks(tasks) {
 function resolveSubagentCardId(session, task) {
     if (bgKindKey(task) !== 'subagent') return null;
     if (task.itemId && session.items.some(x => x.id === task.itemId)) return task.itemId;
-    for (let i = session.items.length - 1; i >= 0; i--) {
-        if (session.items[i].kind === 'subagent') return session.items[i].id;
-    }
-    return null;
+    const linked = session.items.find(x => x.kind === 'subagent' && x.bgId === task.id);
+    return linked ? linked.id : null;
+}
+
+function isDiffMetaLine(line) {
+    return (
+        line.startsWith('diff --git ')
+        || line.startsWith('index ')
+        || line.startsWith('--- ')
+        || line.startsWith('+++ ')
+        || line.startsWith('new file mode')
+        || line.startsWith('deleted file mode')
+        || line.startsWith('rename from ')
+        || line.startsWith('rename to ')
+        || line.startsWith('\\ No newline')
+    );
 }
 
 /** Formats unified diff lines with hunk-tracked line numbers (shared by inline cards and Diff review). */
 function formatDiffLinesHtml(lines) {
     let oldLn = 1;
     let newLn = 1;
+    let maxLn = 1;
+    for (const line of lines) {
+        const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+        if (hunk) {
+            oldLn = Number(hunk[1]);
+            newLn = Number(hunk[2]);
+            maxLn = Math.max(maxLn, oldLn, newLn);
+            continue;
+        }
+        if (line.startsWith('@@ ') || isDiffMetaLine(line)) continue;
+        if (line.startsWith('+')) { maxLn = Math.max(maxLn, newLn++); continue; }
+        if (line.startsWith('-')) { maxLn = Math.max(maxLn, oldLn++); continue; }
+        maxLn = Math.max(maxLn, oldLn++, newLn++);
+    }
+    const padWidth = Math.max(3, String(maxLn).length);
+    const blankLn = ' '.repeat(padWidth);
+    const hunkLn = '··'.padStart(padWidth, ' ');
+
+    oldLn = 1;
+    newLn = 1;
     return lines.map(line => {
         const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
         if (hunk) {
             oldLn = Number(hunk[1]);
             newLn = Number(hunk[2]);
-            return `<span class="ag-diff-line hunk"><span class="ag-diff-ln" aria-hidden="true">··</span>${esc(line)}</span>`;
+            return `<span class="ag-diff-line hunk"><span class="ag-diff-ln" aria-hidden="true">${hunkLn}</span>${esc(line)}</span>`;
         }
         if (line.startsWith('@@ ')) {
-            return `<span class="ag-diff-line hunk"><span class="ag-diff-ln" aria-hidden="true">··</span>${esc(line)}</span>`;
+            return `<span class="ag-diff-line hunk"><span class="ag-diff-ln" aria-hidden="true">${hunkLn}</span>${esc(line)}</span>`;
+        }
+        if (isDiffMetaLine(line)) {
+            return `<span class="ag-diff-line meta"><span class="ag-diff-ln" aria-hidden="true">${blankLn}</span>${esc(line)}</span>`;
         }
         if (line.startsWith('+')) {
-            const ln = String(newLn++).padStart(3, ' ');
+            const ln = String(newLn++).padStart(padWidth, ' ');
             return `<span class="ag-diff-line add"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
         }
         if (line.startsWith('-')) {
-            const ln = String(oldLn++).padStart(3, ' ');
+            const ln = String(oldLn++).padStart(padWidth, ' ');
             return `<span class="ag-diff-line del"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
         }
-        const ln = String(newLn).padStart(3, ' ');
+        const ln = String(newLn).padStart(padWidth, ' ');
         oldLn++;
         newLn++;
-        return `<span class="ag-diff-line "><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
+        return `<span class="ag-diff-line"><span class="ag-diff-ln" aria-hidden="true">${ln}</span>${esc(line)}</span>`;
     }).join('\n');
+}
+
+function diffChangeBadgeHtml(changeType, oldFile = null) {
+    if (changeType === 'created') return '<span class="hk-badge small good">New</span>';
+    if (changeType === 'deleted') return '<span class="hk-badge small danger">Deleted</span>';
+    if (changeType === 'renamed') {
+        const title = oldFile ? ` title="Renamed from ${esc(oldFile)}"` : '';
+        return `<span class="hk-badge small"${title}>Renamed</span>`;
+    }
+    return '';
+}
+
+function formatPrettyJson(raw) {
+    const str = String(raw ?? '');
+    try {
+        return JSON.stringify(JSON.parse(str), null, 2);
+    } catch {
+        return str;
+    }
 }
 
 function clampInspectorWidth(w) {
@@ -282,7 +343,16 @@ const branchSvg = () => `<svg class="hk-icon" viewBox="0 0 24 24" fill="none" st
 
 function getFindState(paneId) {
     if (!findStates.has(paneId)) {
-        findStates.set(paneId, { open: false, query: '', activeIndex: 0 });
+        findStates.set(paneId, {
+            open: false,
+            query: '',
+            activeIndex: 0,
+            sessionId: null,
+            returnFocusEl: null,
+            returnFocusSelector: null,
+            autoExpandedQuery: '',
+            scrollPending: false,
+        });
     }
     return findStates.get(paneId);
 }
@@ -337,6 +407,19 @@ async function copyText(text, toastLabel = 'Copied to clipboard') {
     }
 }
 
+/** Shows temporary "Copied" feedback on any copy button (with or without an inner <span>). */
+function flashCopyButton(btn) {
+    if (!btn) return;
+    const labelEl = btn.querySelector('span') ?? btn;
+    const orig = btn.dataset.copyOrigLabel ?? labelEl.textContent;
+    btn.dataset.copyOrigLabel = orig;
+    labelEl.textContent = 'Copied';
+    if (btn._agCopyTimer) clearTimeout(btn._agCopyTimer);
+    btn._agCopyTimer = setTimeout(() => {
+        if (labelEl.isConnected) labelEl.textContent = orig;
+    }, 1200);
+}
+
 /** Rebuilds CSS Custom Highlights for `doc` from all currently connected panes (zero DOM mutations). */
 function syncFindHighlights(doc) {
     const win = doc?.defaultView;
@@ -384,11 +467,187 @@ function clearPaneFindHighlights(paneId, doc = document) {
     syncFindHighlights(doc);
 }
 
-function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
+const FIND_BLOCK_SELECTOR = [
+    'p', 'li', 'tr', 'th', 'td', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote',
+    'article', '.ag-fold-line', '.ag-diff-head', '.ag-md-code-head', '.ag-subagent-step',
+    '.ag-subagent-prompt', '.ag-inline-card-head', '.ag-divider-text', '.ag-plan-head',
+    '.ag-user-text', '.ag-event-card', '.ag-unknown-head', '.ag-compaction-summary',
+].join(', ');
+
+/** Scans collapsed items/groups/diffs in `session` for hidden matches of `needle`. */
+function scanHiddenFindMatches(session, transcript, needle) {
+    const groupIds = new Set();
+    const itemIds = new Set();
+    const diffIds = new Set();
+    let count = 0;
+    if (!session || !needle) return { groupIds, itemIds, diffIds, count };
+
+    const items = session.items ?? [];
+    const isRaw = transcript.preset === 'raw';
+    const isCleanFold = transcript.preset === 'clean' && !transcript.showThinking && !transcript.expandDiffs;
+
+    const itemFullText = it => {
+        if (it.kind === 'thinking') return `${it.summary ?? ''}\n${it.text ?? ''}`;
+        if (it.kind === 'tool') return `${it.name ?? ''}\n${it.arg ?? ''}\n${it.input ?? ''}\n${it.output ?? ''}`;
+        if (it.kind === 'subagent') {
+            const steps = (it.steps ?? []).map(st => `${st.tool} ${st.arg} ${st.result}`).join('\n');
+            return `${it.role ?? ''}\n${it.summary ?? ''}\n${it.prompt ?? ''}\n${steps}`;
+        }
+        if (it.kind === 'diff') return `${it.file ?? ''}\n${(it.lines ?? []).join('\n')}`;
+        if (it.kind === 'compaction') return it.summary ?? '';
+        if (it.kind === 'unknown') return `${it.eventType ?? ''}\n${formatPrettyJson(it.raw ?? '')}`;
+        return '';
+    };
+
+    const itemCollapsedBodyText = it => {
+        if (it.kind === 'thinking') {
+            if (!isFoldOpen(itemFoldOverrides, it.id, isRaw || transcript.showThinking)) return it.text ?? '';
+        } else if (it.kind === 'tool') {
+            if (!isFoldOpen(itemFoldOverrides, it.id, isRaw)) return `${it.input ?? ''}\n${it.output ?? ''}`;
+        } else if (it.kind === 'subagent') {
+            if (!isFoldOpen(itemFoldOverrides, it.id, isRaw)) {
+                return `${it.prompt ?? ''}\n${(it.steps ?? []).map(st => `${st.tool} ${st.arg} ${st.result}`).join('\n')}`;
+            }
+        } else if (it.kind === 'compaction') {
+            if (it.summary && !isFoldOpen(itemFoldOverrides, it.id, isRaw)) return it.summary;
+        } else if (it.kind === 'unknown') {
+            if (!isFoldOpen(itemFoldOverrides, it.id, isRaw)) return formatPrettyJson(it.raw ?? '');
+        }
+        return '';
+    };
+
+    let i = 0;
+    while (i < items.length) {
+        const item = items[i];
+        if (isCleanFold && ['thinking', 'tool', 'subagent', 'diff'].includes(item.kind)) {
+            const run = [];
+            while (i < items.length && ['thinking', 'tool', 'subagent', 'diff'].includes(items[i].kind)) {
+                run.push(items[i]);
+                i++;
+            }
+            const groupId = `clean-${run[0].id}`;
+            const groupOpen = isFoldOpen(groupFoldOverrides, groupId, false);
+            for (const sub of run) {
+                if (!groupOpen) {
+                    if (itemFullText(sub).toLowerCase().includes(needle)) {
+                        groupIds.add(groupId);
+                        if (sub.kind === 'diff') {
+                            if ((sub.lines?.length ?? 0) > 12 && (sub.lines.slice(12).join('\n')).toLowerCase().includes(needle)) {
+                                diffIds.add(sub.id);
+                            }
+                        } else if (itemCollapsedBodyText(sub).toLowerCase().includes(needle)) {
+                            itemIds.add(sub.id);
+                        }
+                        count++;
+                    }
+                } else {
+                    const hiddenBody = itemCollapsedBodyText(sub);
+                    if (hiddenBody && hiddenBody.toLowerCase().includes(needle)) {
+                        itemIds.add(sub.id);
+                        count++;
+                    }
+                    if (sub.kind === 'diff' && (sub.lines?.length ?? 0) > 12 && !isFoldOpen(diffFoldOverrides, sub.id, transcript.expandDiffs || isRaw)) {
+                        if (sub.lines.slice(12).join('\n').toLowerCase().includes(needle)) {
+                            diffIds.add(sub.id);
+                            count++;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        if (transcript.groupTools && item.kind === 'tool' && EXPLORATORY_TOOLS.has(item.name) && item.status !== 'error' && item.status !== 'running') {
+            const run = [];
+            while (
+                i < items.length
+                && items[i].kind === 'tool'
+                && EXPLORATORY_TOOLS.has(items[i].name)
+                && items[i].status !== 'error'
+                && items[i].status !== 'running'
+            ) {
+                run.push(items[i]);
+                i++;
+            }
+            if (run.length >= 2) {
+                const groupId = `exp-${run[0].id}`;
+                const groupOpen = isFoldOpen(groupFoldOverrides, groupId, isRaw);
+                for (const sub of run) {
+                    if (!groupOpen) {
+                        if (itemFullText(sub).toLowerCase().includes(needle)) {
+                            groupIds.add(groupId);
+                            if (itemCollapsedBodyText(sub).toLowerCase().includes(needle)) itemIds.add(sub.id);
+                            count++;
+                        }
+                    } else {
+                        const hiddenBody = itemCollapsedBodyText(sub);
+                        if (hiddenBody && hiddenBody.toLowerCase().includes(needle)) {
+                            itemIds.add(sub.id);
+                            count++;
+                        }
+                    }
+                }
+                continue;
+            }
+            const single = run[0];
+            const hiddenBody = itemCollapsedBodyText(single);
+            if (hiddenBody && hiddenBody.toLowerCase().includes(needle)) {
+                itemIds.add(single.id);
+                count++;
+            }
+            continue;
+        }
+
+        if (item.kind === 'diff') {
+            if ((item.lines?.length ?? 0) > 12 && !isFoldOpen(diffFoldOverrides, item.id, transcript.expandDiffs || isRaw)) {
+                if (item.lines.slice(12).join('\n').toLowerCase().includes(needle)) {
+                    diffIds.add(item.id);
+                    count++;
+                }
+            }
+        } else {
+            const hiddenBody = itemCollapsedBodyText(item);
+            if (hiddenBody && hiddenBody.toLowerCase().includes(needle)) {
+                itemIds.add(item.id);
+                count++;
+            }
+        }
+        i++;
+    }
+
+    return { groupIds, itemIds, diffIds, count };
+}
+
+function scrollRangeIntoNestedBoxes(range, streamEl) {
+    const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE
+        ? range.startContainer
+        : range.startContainer.parentElement;
+    if (!startEl) return;
+
+    let cur = startEl;
+    while (cur && cur !== streamEl) {
+        if (cur.matches?.('.ag-code-scroll, .ag-md-code-pre, .ag-diff-body')) {
+            const rangeRect = range.getBoundingClientRect();
+            const boxRect = cur.getBoundingClientRect();
+            if (cur.scrollHeight > cur.clientHeight + 2 && (rangeRect.top < boxRect.top + 8 || rangeRect.bottom > boxRect.bottom - 8)) {
+                const nextTop = cur.scrollTop + (rangeRect.top - boxRect.top) - (boxRect.height - rangeRect.height) / 2;
+                cur.scrollTo({ top: Math.max(0, nextTop), behavior: 'auto' });
+            }
+            if (cur.scrollWidth > cur.clientWidth + 2 && (rangeRect.left < boxRect.left + 8 || rangeRect.right > boxRect.right - 8)) {
+                const nextLeft = cur.scrollLeft + (rangeRect.left - boxRect.left) - (boxRect.width - rangeRect.width) / 2;
+                cur.scrollTo({ left: Math.max(0, nextLeft), behavior: 'auto' });
+            }
+        }
+        cur = cur.parentElement;
+    }
+}
+
+function applyFindHighlights(host, paneId, { scrollToCurrent = false, allowAutoExpand = false } = {}) {
     const doc = host.ownerDocument;
     const streamEl = host.querySelector('[data-stream]');
     const streamInner = host.querySelector('.ag-stream-inner');
     const countEl = host.querySelector('[data-find-count]');
+    const expandBtn = host.querySelector('[data-find-expand]');
     const prevBtn = host.querySelector('[data-find-prev]');
     const nextBtn = host.querySelector('[data-find-next]');
 
@@ -400,30 +659,88 @@ function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
             countEl.textContent = '';
             countEl.classList.remove('is-empty');
         }
+        if (expandBtn) expandBtn.hidden = true;
         if (prevBtn) prevBtn.disabled = true;
         if (nextBtn) nextBtn.disabled = true;
         return;
     }
 
     const needle = rawQuery.toLowerCase();
+
+    // Build block-delimited flat text so matches cross inline element boundaries (<strong>, <code>, spans)
+    // without crossing separate blocks or non-content UI gutters like diff line numbers.
     const walker = doc.createTreeWalker(streamInner, NodeFilter.SHOW_TEXT);
-    const ranges = [];
+    const segments = [];
+    const chunks = [];
+    let offset = 0;
+    let prevBlock = null;
     let curNode;
     while ((curNode = walker.nextNode())) {
         const text = curNode.nodeValue;
         if (!text) continue;
-        const lower = text.toLowerCase();
-        let pos = 0;
-        let idx = lower.indexOf(needle, pos);
-        while (idx !== -1) {
+        const parentEl = curNode.parentElement;
+        if (!parentEl || parentEl.closest('.ag-diff-ln')) continue;
+        const block = parentEl.closest(FIND_BLOCK_SELECTOR) ?? streamInner;
+        if (prevBlock !== null && block !== prevBlock) {
+            chunks.push('\u0000');
+            offset += 1;
+        }
+        prevBlock = block;
+        segments.push({ node: curNode, start: offset, end: offset + text.length });
+        chunks.push(text);
+        offset += text.length;
+    }
+
+    const fullLower = chunks.join('').toLowerCase();
+    const ranges = [];
+    let segIdx = 0;
+    let pos = 0;
+    let idx = fullLower.indexOf(needle, pos);
+    while (idx !== -1) {
+        const endIdx = idx + rawQuery.length;
+        while (segIdx < segments.length && segments[segIdx].end <= idx) segIdx++;
+        const startSeg = segments[segIdx];
+        let endSegIdx = segIdx;
+        while (endSegIdx < segments.length && segments[endSegIdx].end < endIdx) endSegIdx++;
+        const endSeg = segments[endSegIdx];
+        if (startSeg && endSeg && startSeg.start <= idx && endSeg.start <= endIdx) {
             const range = doc.createRange();
-            range.setStart(curNode, idx);
-            range.setEnd(curNode, idx + rawQuery.length);
+            range.setStart(startSeg.node, idx - startSeg.start);
+            range.setEnd(endSeg.node, endIdx - endSeg.start);
             if (range.getClientRects().length > 0) {
                 ranges.push(range);
             }
-            pos = idx + rawQuery.length;
-            idx = lower.indexOf(needle, pos);
+        }
+        pos = endIdx;
+        idx = fullLower.indexOf(needle, pos);
+    }
+
+    const paneCtx = paneContextById.get(paneId);
+    const liveState = paneCtx?.store?.get();
+    const liveSession = liveState?.sessions?.find(s => s.id === paneCtx?.sessionId) ?? null;
+    const liveTranscript = liveState ? normalizeTranscript(liveState) : null;
+    const hidden = (liveSession && liveTranscript)
+        ? scanHiddenFindMatches(liveSession, liveTranscript, needle)
+        : { groupIds: new Set(), itemIds: new Set(), diffIds: new Set(), count: 0 };
+
+    // Auto-expand matching collapsed blocks when a query has only hidden matches (guarded per query).
+    if (ranges.length === 0 && hidden.count > 0 && allowAutoExpand && needle.length >= 2 && st.autoExpandedQuery !== needle && paneCtx?.store) {
+        st.autoExpandedQuery = needle;
+        st.scrollPending = true;
+        for (const gid of hidden.groupIds) groupFoldOverrides.set(gid, true);
+        for (const iid of hidden.itemIds) itemFoldOverrides.set(iid, true);
+        for (const did of hidden.diffIds) diffFoldOverrides.set(did, true);
+        paneCtx.store.update(() => {});
+        return;
+    }
+
+    if (expandBtn) {
+        if (hidden.count > 0) {
+            expandBtn.hidden = false;
+            expandBtn.textContent = `+${hidden.count} hidden`;
+            expandBtn.title = `Expand ${hidden.count} collapsed ${hidden.count === 1 ? 'section' : 'sections'} with matches`;
+        } else {
+            expandBtn.hidden = true;
         }
     }
 
@@ -431,7 +748,7 @@ function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
         st.activeIndex = 0;
         clearPaneFindHighlights(paneId, doc);
         if (countEl) {
-            countEl.textContent = '0 matches';
+            countEl.textContent = hidden.count > 0 ? '0 visible' : '0 matches';
             countEl.classList.add('is-empty');
         }
         if (prevBtn) prevBtn.disabled = true;
@@ -450,7 +767,9 @@ function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
     }
     if (prevBtn) prevBtn.disabled = false;
     if (nextBtn) nextBtn.disabled = false;
-    if (scrollToCurrent && streamEl) {
+    if ((scrollToCurrent || st.scrollPending) && streamEl) {
+        st.scrollPending = false;
+        scrollRangeIntoNestedBoxes(currentRange, streamEl);
         const rangeRect = currentRange.getBoundingClientRect();
         const streamRect = streamEl.getBoundingClientRect();
         if (rangeRect.width || rangeRect.height) {
@@ -465,10 +784,23 @@ export function openSessionFind(rootEl, paneId) {
     if (!bar) return false;
     const host = bar.closest('.ag-pane-inner') ?? rootEl;
     const st = getFindState(paneId);
+    if (!st.open) {
+        const active = host.ownerDocument.activeElement;
+        if (active && active !== host.ownerDocument.body && !bar.contains(active)) {
+            st.returnFocusEl = active;
+            if (active.matches?.('[data-composer-input]')) st.returnFocusSelector = '[data-composer-input]';
+            else if (active.dataset?.act) st.returnFocusSelector = `[data-act="${CSS.escape(active.dataset.act)}"]`;
+            else if (active.dataset?.toggleItem) st.returnFocusSelector = `[data-toggle-item="${CSS.escape(active.dataset.toggleItem)}"]`;
+            else st.returnFocusSelector = null;
+        } else {
+            st.returnFocusEl = null;
+            st.returnFocusSelector = null;
+        }
+    }
     st.open = true;
     bar.classList.remove('is-hidden');
     host.querySelector('[data-act="find-in-session"]')?.classList.add('ag-icon-lit');
-    applyFindHighlights(host, paneId, { scrollToCurrent: true });
+    applyFindHighlights(host, paneId, { scrollToCurrent: true, allowAutoExpand: true });
     const input = bar.querySelector('[data-find-input]');
     if (input) {
         input.focus();
@@ -607,8 +939,22 @@ export function openContextDialog(doc, session, store) {
             const after = Math.max(18_000, Math.round(before * 0.42));
             target.contextUsed = after;
             if (target.contextBreakdown) {
-                target.contextBreakdown.messages = Math.round(after * 0.44);
-                target.contextBreakdown.outputs = Math.round(after * 0.24);
+                const bd = target.contextBreakdown;
+                let sys = bd.system || 0;
+                let tools = bd.tools || 0;
+                const maxFixed = Math.round(after * 0.45);
+                if (sys + tools > maxFixed && (sys + tools) > 0) {
+                    const scale = maxFixed / (sys + tools);
+                    sys = Math.round(sys * scale);
+                    tools = Math.round(tools * scale);
+                }
+                const rem = Math.max(0, after - sys - tools);
+                const msgs = Math.round(rem * 0.65);
+                const outs = Math.max(0, rem - msgs);
+                bd.system = sys;
+                bd.tools = tools;
+                bd.messages = msgs;
+                bd.outputs = outs;
             }
             target.items.push({
                 id: `cmp-${Date.now()}`,
@@ -706,14 +1052,15 @@ function openDiffReviewDialog(doc, session, initialFile, onShowInChat) {
                     <div class="ag-diff-dlg-row">
                         <div class="ag-diff-dlg-file">
                             <span class="ag-mono ag-truncate ag-diff-dlg-path" title="${esc(currentFile)}">${esc(currentFile)}</span>
+                            ${diffChangeBadgeHtml(edits[0]?.changeType, edits[0]?.oldFile)}
                             <span class="hk-figures ag-diff-stats">
                                 <span class="ag-good-text">+${shownAdded}</span>
                                 <span class="ag-danger-text">−${shownRemoved}</span>
                             </span>
                         </div>
                         <div class="ag-diff-dlg-actions">
-                            <button type="button" class="ag-micro-pill" data-diff-copy="${esc(currentFile)}" title="Copy file path">Path</button>
-                            <button type="button" class="ag-micro-pill" data-diff-copy="${esc(rawDiff)}" title="Copy diff">Copy</button>
+                            <button type="button" class="ag-micro-pill" data-diff-copy="${esc(currentFile)}" data-diff-copy-label="Copied file path" title="Copy file path">Path</button>
+                            <button type="button" class="ag-micro-pill" data-diff-copy="${esc(rawDiff)}" data-diff-copy-label="Copied diff" title="Copy diff">Copy</button>
                         </div>
                     </div>
                     <div class="ag-diff-dlg-row">
@@ -769,10 +1116,8 @@ function openDiffReviewDialog(doc, session, initialFile, onShowInChat) {
         }
         const copyBtn = e.target.closest('[data-diff-copy]');
         if (copyBtn) {
-            navigator.clipboard?.writeText(copyBtn.dataset.diffCopy).catch(() => {});
-            const orig = copyBtn.textContent;
-            copyBtn.textContent = 'Copied';
-            setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = orig; }, 1200);
+            copyText(copyBtn.dataset.diffCopy, copyBtn.dataset.diffCopyLabel || 'Copied');
+            flashCopyButton(copyBtn);
         }
     };
 
@@ -1138,6 +1483,18 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     }
     const savedScroll = scrollStateByPane.get(paneId);
     const findSt = getFindState(paneId);
+    if (findSt.sessionId && findSt.sessionId !== session.id) {
+        findSt.open = false;
+        findSt.query = '';
+        findSt.activeIndex = 0;
+        findSt.autoExpandedQuery = '';
+        findSt.scrollPending = false;
+        findSt.returnFocusEl = null;
+        findSt.returnFocusSelector = null;
+        clearPaneFindHighlights(paneId, host.ownerDocument);
+    }
+    findSt.sessionId = session.id;
+    paneContextById.set(paneId, { sessionId: session.id, store });
 
     host.innerHTML = `
         <div class="ag-session-shell width-${esc(readingWidth)} ${inspectorOpen ? 'inspector-open' : ''}" data-session-view="${esc(session.id)}" data-pane-root="${esc(paneId)}" style="--ag-inspector-w: ${inspectorWidth}px">
@@ -1207,6 +1564,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                             ${iconSvg('search')}
                             <input type="search" class="ag-find-input" data-find-input placeholder="Find in session…" value="${esc(findSt.query)}">
                             <span class="ag-find-count hk-figures" data-find-count></span>
+                            <button type="button" class="ag-micro-pill" data-find-expand hidden></button>
                             <button type="button" class="hk-icon-button small" data-find-prev title="Previous match (Shift+Enter)" aria-label="Previous match">${iconSvg('previous')}</button>
                             <button type="button" class="hk-icon-button small" data-find-next title="Next match (Enter)" aria-label="Next match">${iconSvg('next')}</button>
                             <button type="button" class="hk-icon-button small" data-find-close title="Close find (Esc)" aria-label="Close find">${iconSvg('close')}</button>
@@ -1993,9 +2351,21 @@ function summarizeExploreGroup(items) {
     return `Explored ${bits.join(', ')}`;
 }
 
+function formatToolGroupPreview(item) {
+    const arg = String(item.arg ?? '').trim();
+    if (!arg) return item.name;
+    if (item.name === 'Grep' || item.name === 'Search' || item.name === 'Find') {
+        const pattern = arg.replace(/\s+in\s+.*$/i, '').trim();
+        return pattern || arg;
+    }
+    const cleanPath = arg.replace(/\s*\([^)]*\)\s*$/, '');
+    return cleanPath.split('/').pop() || arg;
+}
+
 function renderStreamBody(session, cli, transcript, now, canSend) {
     const items = session.items ?? [];
     const out = [];
+    const isRaw = transcript.preset === 'raw';
     const isCleanFold = transcript.preset === 'clean' && !transcript.showThinking && !transcript.expandDiffs;
     const canRewindNow = Boolean(cli.supportsRewind && canSend && session.state !== 'working');
 
@@ -2022,51 +2392,61 @@ function renderStreamBody(session, cli, transcript, now, canSend) {
                 i++;
             }
             const groupId = `clean-${run[0].id}`;
-            const open = expandedGroups.has(groupId);
+            const open = isFoldOpen(groupFoldOverrides, groupId, false);
             const toolCount = run.filter(x => x.kind === 'tool' || x.kind === 'subagent').length;
             const diffCount = run.filter(x => x.kind === 'diff').length;
             const thoughtCount = run.filter(x => x.kind === 'thinking').length;
+            const errCount = run.filter(x => x.status === 'error').length;
+            const hasRunning = run.some(x => x.status === 'running');
             const bits = [];
             if (toolCount) bits.push(`${toolCount} ${toolCount === 1 ? 'step' : 'steps'}`);
             if (diffCount) bits.push(`${diffCount} ${diffCount === 1 ? 'edit' : 'edits'}`);
             if (thoughtCount && !bits.length) bits.push('thought');
 
             out.push(`
-                <div class="ag-work-group ${open ? 'open' : ''}">
+                <div class="ag-work-group ${open ? 'open' : ''}" data-group-id="${esc(groupId)}" data-group-items="${esc(run.map(r => r.id).join(','))}">
                     <button type="button" class="ag-work-pill" data-toggle-group="${esc(groupId)}" aria-expanded="${open}">
                         <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
+                        ${hasRunning ? '<span class="ag-bg-pulse" aria-hidden="true"></span>' : ''}
                         <span class="ag-work-pill-title">Worked</span>
                         <span class="hk-note">${esc(bits.join(' · ') || `${run.length} steps`)}</span>
+                        ${errCount ? `<span class="hk-badge small danger">${errCount} ${errCount === 1 ? 'error' : 'errors'}</span>` : ''}
                     </button>
-                    ${open ? `<div class="ag-work-rail">${run.map(sub => renderSingleWorkItem(sub, transcript, canSend)).join('')}</div>` : ''}
+                    ${open ? `<div class="ag-work-rail">${run.map(sub => renderSingleWorkItem(sub, transcript, canSend, session.id, now)).join('')}</div>` : ''}
                 </div>
             `);
             continue;
         }
 
-        // Group consecutive exploratory tools (Read, Grep, Glob, etc.) when groupTools is enabled.
-        if (transcript.groupTools && item.kind === 'tool' && EXPLORATORY_TOOLS.has(item.name)) {
+        // Group consecutive completed exploratory tools (Read, Grep, Glob, etc.); break out errors/running tools.
+        if (transcript.groupTools && item.kind === 'tool' && EXPLORATORY_TOOLS.has(item.name) && item.status !== 'error' && item.status !== 'running') {
             const run = [];
-            while (i < items.length && items[i].kind === 'tool' && EXPLORATORY_TOOLS.has(items[i].name)) {
+            while (
+                i < items.length
+                && items[i].kind === 'tool'
+                && EXPLORATORY_TOOLS.has(items[i].name)
+                && items[i].status !== 'error'
+                && items[i].status !== 'running'
+            ) {
                 run.push(items[i]);
                 i++;
             }
             if (run.length >= 2) {
                 const groupId = `exp-${run[0].id}`;
-                const open = transcript.preset === 'raw' || expandedGroups.has(groupId);
+                const open = isFoldOpen(groupFoldOverrides, groupId, isRaw);
                 out.push(`
-                    <div class="ag-work-group ${open ? 'open' : ''}">
+                    <div class="ag-work-group ${open ? 'open' : ''}" data-group-id="${esc(groupId)}" data-group-items="${esc(run.map(r => r.id).join(','))}">
                         <button type="button" class="ag-work-pill" data-toggle-group="${esc(groupId)}" aria-expanded="${open}">
                             <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
                             <span class="ag-work-pill-title">${esc(summarizeExploreGroup(run))}</span>
-                            <span class="hk-note ag-truncate">${esc(run.map(r => r.arg.split('/').pop()).slice(0, 3).join(', '))}</span>
+                            <span class="hk-note ag-truncate">${esc(run.map(formatToolGroupPreview).slice(0, 3).join(', '))}</span>
                         </button>
-                        ${open ? `<div class="ag-work-rail">${run.map(sub => renderSingleWorkItem(sub, transcript, canSend)).join('')}</div>` : ''}
+                        ${open ? `<div class="ag-work-rail">${run.map(sub => renderSingleWorkItem(sub, transcript, canSend, session.id, now)).join('')}</div>` : ''}
                     </div>
                 `);
                 continue;
             }
-            out.push(renderSingleWorkItem(run[0], transcript, canSend));
+            out.push(renderSingleWorkItem(run[0], transcript, canSend, session.id, now));
             continue;
         }
 
@@ -2084,18 +2464,17 @@ function renderStreamBody(session, cli, transcript, now, canSend) {
             continue;
         }
 
-        out.push(renderSingleWorkItem(item, transcript, canSend));
+        out.push(renderSingleWorkItem(item, transcript, canSend, session.id, now));
         i++;
     }
 
-    // If a turn ended with diffs (before an assistant summary) still show nothing duplicate;
-    // when session is actively working, render a live elapsed activity footer.
-    if (session.state === 'working') {
+    if (session.state === 'working' || session.state === 'starting') {
         const started = session.activeStepStartedAt ?? (now - 12 * 1000);
+        const label = session.activeStepLabel || (session.state === 'starting' ? 'Starting session…' : 'Working');
         out.push(`
             <div class="ag-live-working" aria-live="polite">
                 <span class="ag-working-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-                <span>${esc(session.activeStepLabel || 'Working')}</span>
+                <span>${esc(label)}</span>
                 <span class="hk-note hk-figures" data-live-elapsed="${started}">${esc(fmtElapsed(now - started))}</span>
             </div>
         `);
@@ -2120,7 +2499,7 @@ function renderUserItem(item, canRewindNow) {
                 <span class="hk-note hk-figures">${esc(fmtClock(item.time))}</span>
                 <button type="button" class="ag-inline-act" data-copy-text="${esc(item.text)}" title="Copy prompt">
                     ${iconSvg('content')}
-                    Copy
+                    <span>Copy</span>
                 </button>
                 ${canRewindNow && item.rewindable ? `
                     <button type="button" class="ag-inline-act" data-rewind-to="${esc(item.id)}">
@@ -2135,8 +2514,21 @@ function renderUserItem(item, canRewindNow) {
 
 function renderAssistantItem(item, canRewindNow, transcript, turnDiffs = []) {
     const tok = item.turnTokens;
-    const totalAdded = turnDiffs.reduce((a, d) => a + (d.added || 0), 0);
-    const totalRemoved = turnDiffs.reduce((a, d) => a + (d.removed || 0), 0);
+    const uniqueFiles = [];
+    const seenFiles = new Map();
+    for (const d of turnDiffs) {
+        const prev = seenFiles.get(d.file);
+        if (prev) {
+            prev.added += d.added || 0;
+            prev.removed += d.removed || 0;
+        } else {
+            const entry = { file: d.file, id: d.id, added: d.added || 0, removed: d.removed || 0 };
+            seenFiles.set(d.file, entry);
+            uniqueFiles.push(entry);
+        }
+    }
+    const totalAdded = uniqueFiles.reduce((a, d) => a + d.added, 0);
+    const totalRemoved = uniqueFiles.reduce((a, d) => a + d.removed, 0);
     const cachePct = tok && (tok.input + tok.cacheRead) > 0
         ? Math.round((tok.cacheRead / (tok.input + tok.cacheRead)) * 100)
         : null;
@@ -2144,11 +2536,11 @@ function renderAssistantItem(item, canRewindNow, transcript, turnDiffs = []) {
     return `
         <article class="ag-msg ag-msg-assistant ${item.streaming ? 'streaming' : ''}">
             <div class="ag-md-body">${renderMarkdown(item.text)}</div>
-            ${turnDiffs.length ? `
+            ${uniqueFiles.length ? `
                 <div class="ag-turn-files-bar">
-                    <button type="button" class="ag-turn-files-pill" data-jump-diff="${esc(turnDiffs[0].id)}" title="Jump to modified files">
+                    <button type="button" class="ag-turn-files-pill" data-review-file="${esc(uniqueFiles[0].file)}" title="Review changed files from this turn">
                         ${iconSvg('edit')}
-                        <span>${turnDiffs.length} ${turnDiffs.length === 1 ? 'file' : 'files'} changed</span>
+                        <span>${uniqueFiles.length} ${uniqueFiles.length === 1 ? 'file' : 'files'} changed</span>
                         <span class="hk-figures ag-diff-stats"><span class="ag-good-text">+${totalAdded}</span> <span class="ag-danger-text">−${totalRemoved}</span></span>
                     </button>
                 </div>
@@ -2161,7 +2553,7 @@ function renderAssistantItem(item, canRewindNow, transcript, turnDiffs = []) {
                 ` : ''}
                 <button type="button" class="ag-inline-act" data-copy-text="${esc(item.text)}" title="Copy response as Markdown">
                     ${iconSvg('content')}
-                    Copy
+                    <span>Copy</span>
                 </button>
                 ${canRewindNow && item.rewindable ? `
                     <button type="button" class="ag-inline-act" data-rewind-to="${esc(item.id)}">
@@ -2175,7 +2567,8 @@ function renderAssistantItem(item, canRewindNow, transcript, turnDiffs = []) {
 }
 
 function renderDiffItem(item, transcript) {
-    const isExpanded = transcript.expandDiffs || transcript.preset === 'raw' || expandedDiffs.has(item.id);
+    const defaultExpanded = transcript.expandDiffs || transcript.preset === 'raw';
+    const isExpanded = isFoldOpen(diffFoldOverrides, item.id, defaultExpanded);
     const showAll = isExpanded || item.lines.length <= 12;
     const shownLines = showAll ? item.lines : item.lines.slice(0, 12);
     const rawDiff = item.lines.join('\n');
@@ -2185,16 +2578,19 @@ function renderDiffItem(item, transcript) {
         <div class="ag-diff-card" data-diff-card="${esc(item.id)}">
             <div class="ag-diff-head">
                 <span class="ag-mono ag-truncate" title="${esc(item.file)}">${esc(item.file)}</span>
+                ${diffChangeBadgeHtml(item.changeType, item.oldFile)}
                 <span class="hk-figures ag-diff-stats ag-push-end">
                     <span class="ag-good-text">+${item.added}</span>
                     <span class="ag-danger-text">−${item.removed}</span>
                 </span>
+                <button type="button" class="ag-micro-pill" data-review-file="${esc(item.file)}" title="Open in Diff review">Review</button>
+                <button type="button" class="ag-micro-pill" data-diff-inline-wrap aria-pressed="false" title="Toggle line wrap">Wrap</button>
                 <button type="button" class="ag-micro-pill" data-copy-text="${esc(item.file)}" title="Copy file path">Path</button>
                 <button type="button" class="ag-micro-pill" data-copy-text="${esc(rawDiff)}" title="Copy diff">Copy</button>
             </div>
             <pre class="ag-diff-body">${formattedLines}</pre>
-            ${item.lines.length > 12 && !transcript.expandDiffs && transcript.preset !== 'raw' ? `
-                <button type="button" class="ag-diff-more" data-toggle-diff="${esc(item.id)}">
+            ${item.lines.length > 12 ? `
+                <button type="button" class="ag-diff-more" data-toggle-diff="${esc(item.id)}" aria-expanded="${showAll}">
                     ${showAll ? 'Show less' : `Show all ${item.lines.length} lines`}
                 </button>
             ` : ''}
@@ -2202,11 +2598,11 @@ function renderDiffItem(item, transcript) {
     `;
 }
 
-function renderSingleWorkItem(item, transcript, canSend = true) {
+function renderSingleWorkItem(item, transcript, canSend = true, sessionId = '', now = Date.now()) {
     const isRaw = transcript.preset === 'raw';
 
     if (item.kind === 'thinking') {
-        const open = isRaw || transcript.showThinking || expandedItems.has(item.id);
+        const open = isFoldOpen(itemFoldOverrides, item.id, isRaw || transcript.showThinking);
         return `
             <div class="ag-fold ag-fold-thinking ${open ? 'open' : ''}">
                 <button type="button" class="ag-fold-line" data-toggle-item="${esc(item.id)}" aria-expanded="${open}">
@@ -2240,28 +2636,55 @@ function renderSingleWorkItem(item, transcript, canSend = true) {
     }
 
     if (item.kind === 'tool') {
-        const open = isRaw || expandedItems.has(item.id);
+        const open = isFoldOpen(itemFoldOverrides, item.id, isRaw);
         const isShell = item.name === 'Bash' || item.name === 'Terminal' || item.name === 'Shell';
+        const isRunning = item.status === 'running';
+        const isError = item.status === 'error';
+        const isInterrupted = item.status === 'interrupted';
+        const statusCls = isError ? 'is-error' : isRunning ? 'is-running' : isInterrupted ? 'is-interrupted' : '';
+        const hasInput = Boolean(item.input && String(item.input).trim());
+        const hasOutput = Boolean(item.output && String(item.output).trim());
+        const outputLineCount = hasOutput ? String(item.output).split('\n').length : 0;
+        const canExpandOutput = hasOutput && (outputLineCount > 14 || String(item.output).length > 700);
         return `
-            <div class="ag-fold ${isShell ? 'ag-fold-shell' : ''} ${open ? 'open' : ''}">
+            <div class="ag-fold ${isShell ? 'ag-fold-shell' : ''} ${statusCls} ${open ? 'open' : ''}">
                 <button type="button" class="ag-fold-line" data-toggle-item="${esc(item.id)}" aria-expanded="${open}">
                     <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
+                    ${isRunning ? '<span class="ag-bg-pulse" aria-hidden="true"></span>' : ''}
                     <span class="ag-tool-name">${esc(item.name)}</span>
                     <span class="ag-fold-summary ag-mono">${esc(item.arg)}</span>
-                    <span class="hk-note hk-figures ag-push-end">${esc(item.duration || '')}</span>
+                    ${isError ? '<span class="hk-badge small danger">Error</span>' : ''}
+                    ${isInterrupted ? '<span class="hk-badge small warn">Interrupted</span>' : ''}
+                    <span class="hk-note hk-figures ag-push-end" ${isRunning && item.startedAt ? `data-live-elapsed="${item.startedAt}"` : ''}>${esc(isRunning && item.startedAt ? fmtElapsed(now - item.startedAt) : (item.duration || ''))}</span>
                 </button>
                 ${open ? `
                     <div class="ag-fold-body">
-                        <div class="ag-code-label-row">
-                            <span class="ag-code-label">Input</span>
-                            <button type="button" class="ag-micro-pill" data-copy-text="${esc(item.input)}">Copy</button>
-                        </div>
-                        <pre class="ag-code-block">${esc(item.input)}</pre>
-                        <div class="ag-code-label-row">
-                            <span class="ag-code-label">Output</span>
-                            <button type="button" class="ag-micro-pill" data-copy-text="${esc(item.output)}">Copy</button>
-                        </div>
-                        <pre class="ag-code-block ag-code-scroll">${esc(item.output)}</pre>
+                        ${hasInput ? `
+                            <div class="ag-tool-io-block" data-tool-io>
+                                <div class="ag-code-label-row">
+                                    <span class="ag-code-label">Input</span>
+                                    <div class="ag-code-actions">
+                                        <button type="button" class="ag-micro-pill" data-tool-wrap aria-pressed="false" title="Toggle line wrap">Wrap</button>
+                                        <button type="button" class="ag-micro-pill" data-copy-text="${esc(item.input)}">Copy</button>
+                                    </div>
+                                </div>
+                                <pre class="ag-code-block ag-tool-pre">${esc(item.input)}</pre>
+                            </div>
+                        ` : ''}
+                        ${hasOutput ? `
+                            <div class="ag-tool-io-block" data-tool-io>
+                                <div class="ag-code-label-row">
+                                    <span class="ag-code-label">Output${outputLineCount > 1 ? ` · ${outputLineCount} lines` : ''}</span>
+                                    <div class="ag-code-actions">
+                                        ${canExpandOutput ? `<button type="button" class="ag-micro-pill" data-tool-expand aria-pressed="false" title="Expand full output">Expand</button>` : ''}
+                                        <button type="button" class="ag-micro-pill" data-tool-wrap aria-pressed="false" title="Toggle line wrap">Wrap</button>
+                                        <button type="button" class="ag-micro-pill" data-copy-text="${esc(item.output)}">Copy</button>
+                                    </div>
+                                </div>
+                                <pre class="ag-code-block ag-tool-pre ag-code-scroll">${esc(item.output)}</pre>
+                            </div>
+                        ` : ''}
+                        ${!hasInput && !hasOutput ? '<div class="hk-note">No input or output recorded.</div>' : ''}
                     </div>
                 ` : ''}
             </div>
@@ -2269,15 +2692,29 @@ function renderSingleWorkItem(item, transcript, canSend = true) {
     }
 
     if (item.kind === 'subagent') {
-        const open = isRaw || expandedItems.has(item.id);
+        const open = isFoldOpen(itemFoldOverrides, item.id, isRaw);
+        const isRunning = item.status === 'running';
+        const isError = item.status === 'error';
+        const isStopped = item.status === 'stopped' || item.status === 'interrupted';
+        const statusCls = isError ? 'is-error' : isRunning ? 'is-running' : isStopped ? 'is-interrupted' : '';
+        const started = item.startedAt ?? item.time;
+        const durationHtml = isRunning && started
+            ? `<span class="hk-note hk-figures ag-push-end">${item.steps.length} calls · <span data-live-elapsed="${started}">${esc(fmtElapsed(now - started))}</span></span>`
+            : `<span class="hk-note hk-figures ag-push-end">${item.steps.length} calls · ${esc(item.duration || '')}</span>`;
         return `
-            <div class="ag-fold ag-fold-subagent ${open ? 'open' : ''}" data-subagent-card="${esc(item.id)}">
-                <button type="button" class="ag-fold-line" data-toggle-item="${esc(item.id)}" aria-expanded="${open}">
-                    <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
-                    <span class="ag-tool-name">Subagent · ${esc(item.role)}</span>
-                    <span class="ag-fold-summary">${esc(item.summary)}</span>
-                    <span class="hk-note hk-figures ag-push-end">${item.steps.length} calls · ${esc(item.duration)}</span>
-                </button>
+            <div class="ag-fold ag-fold-subagent ${statusCls} ${open ? 'open' : ''}" data-subagent-card="${esc(item.id)}">
+                <div class="ag-fold-head">
+                    <button type="button" class="ag-fold-line" data-toggle-item="${esc(item.id)}" aria-expanded="${open}">
+                        <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
+                        ${isRunning ? '<span class="ag-bg-pulse" aria-hidden="true"></span>' : ''}
+                        <span class="ag-tool-name">Subagent · ${esc(item.role)}</span>
+                        <span class="ag-fold-summary">${esc(item.summary)}</span>
+                        ${isError ? '<span class="hk-badge small danger">Error</span>' : ''}
+                        ${isStopped ? '<span class="hk-badge small warn">Stopped</span>' : ''}
+                        ${durationHtml}
+                    </button>
+                    ${isRunning ? `<button type="button" class="ag-insp-mini-btn danger ag-fold-stop-btn" ${item.bgId ? `data-stop-bg="${esc(item.bgId)}"` : ''} data-stop-subagent="${esc(item.id)}" title="Stop running subagent">Stop</button>` : ''}
+                </div>
                 ${open ? `
                     <div class="ag-fold-body">
                         <div class="hk-note ag-subagent-prompt">Task: ${esc(item.prompt)}</div>
@@ -2299,11 +2736,24 @@ function renderSingleWorkItem(item, transcript, canSend = true) {
     if (item.kind === 'diff') return renderDiffItem(item, transcript);
 
     if (item.kind === 'compaction') {
+        const hasSummary = Boolean(item.summary && String(item.summary).trim());
+        const open = hasSummary && isFoldOpen(itemFoldOverrides, item.id, isRaw);
+        const timeStr = item.time ? ` · ${fmtClock(item.time)}` : '';
         return `
-            <div class="ag-divider-event">
-                <span class="ag-divider-line"></span>
-                <span class="ag-divider-text hk-figures">Compacted ${fmtTokens(item.beforeTokens)} → ${fmtTokens(item.afterTokens)}</span>
-                <span class="ag-divider-line"></span>
+            <div class="ag-compaction-wrap ${open ? 'open' : ''}">
+                <div class="ag-divider-event">
+                    <span class="ag-divider-line"></span>
+                    ${hasSummary ? `
+                        <button type="button" class="ag-divider-btn ag-divider-text hk-figures" data-toggle-item="${esc(item.id)}" aria-expanded="${open}" title="Toggle compaction summary">
+                            <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
+                            <span>Compacted ${fmtTokens(item.beforeTokens)} → ${fmtTokens(item.afterTokens)}${esc(timeStr)}</span>
+                        </button>
+                    ` : `
+                        <span class="ag-divider-text hk-figures">Compacted ${fmtTokens(item.beforeTokens)} → ${fmtTokens(item.afterTokens)}${esc(timeStr)}</span>
+                    `}
+                    <span class="ag-divider-line"></span>
+                </div>
+                ${open ? `<div class="ag-compaction-summary hk-note">${esc(item.summary)}</div>` : ''}
             </div>
         `;
     }
@@ -2326,29 +2776,117 @@ function renderSingleWorkItem(item, transcript, canSend = true) {
         `;
     }
 
-    if (item.kind === 'unknown') {
-        if (!isRaw) return '';
+    if (item.kind === 'model-change') {
+        const meta = [
+            item.time ? fmtClock(item.time) : null,
+            item.reason || null,
+        ].filter(Boolean).join(' · ');
         return `
-            <div class="ag-unknown-card">
-                <div class="ag-unknown-head">
-                    <span class="hk-badge small warn">Unknown event</span>
-                    <span class="ag-mono">${esc(item.eventType)}</span>
-                    <span class="hk-note hk-figures ag-push-end">${esc(fmtClock(item.time))}</span>
+            <div class="ag-divider-event ag-divider-model">
+                <span class="ag-divider-line"></span>
+                <span class="ag-divider-text" title="${esc(meta)}">
+                    Model changed: ${esc(item.from)} → ${esc(item.to)}${meta ? ` · ${esc(meta)}` : ''}
+                </span>
+                <span class="ag-divider-line"></span>
+            </div>
+        `;
+    }
+
+    if (item.kind === 'interrupted') {
+        const timeStr = item.time ? ` · ${fmtClock(item.time)}` : '';
+        return `
+            <div class="ag-divider-event ag-divider-interrupted">
+                <span class="ag-divider-line"></span>
+                <span class="ag-divider-text">
+                    ${esc(item.text || 'Turn interrupted')}${esc(timeStr)}
+                </span>
+                <span class="ag-divider-line"></span>
+            </div>
+        `;
+    }
+
+    if (item.kind === 'bg-event') {
+        const timeStr = item.time ? ` · ${fmtClock(item.time)}` : '';
+        return `
+            <div class="ag-divider-event ag-divider-bg">
+                <span class="ag-divider-line"></span>
+                <span class="ag-divider-text">
+                    ${esc(item.text || item.label || 'Background task update')}${esc(timeStr)}
+                </span>
+                <span class="ag-divider-line"></span>
+            </div>
+        `;
+    }
+
+    if (item.kind === 'error') {
+        const detail = item.detail || '';
+        const copyVal = detail || item.text || item.title || '';
+        return `
+            <div class="ag-event-card ag-event-error" role="alert">
+                <div class="ag-event-head">
+                    <span class="ag-event-icon">${iconSvg('fault')}</span>
+                    <span class="ag-event-title">${esc(item.title || 'Error')}</span>
+                    ${item.time ? `<span class="hk-note hk-figures ag-push-end">${esc(fmtClock(item.time))}</span>` : ''}
+                    ${copyVal ? `<button type="button" class="ag-micro-pill" data-copy-text="${esc(copyVal)}" title="Copy error details">Copy</button>` : ''}
                 </div>
-                <pre class="ag-code-block">${esc(item.raw)}</pre>
+                ${item.text ? `<div class="ag-event-text">${esc(item.text)}</div>` : ''}
+                ${detail ? `<pre class="ag-code-block">${esc(detail)}</pre>` : ''}
+            </div>
+        `;
+    }
+
+    if (item.kind === 'cli-notice') {
+        return `
+            <div class="ag-event-card ag-event-notice" role="status">
+                <div class="ag-event-head">
+                    <span class="ag-state-dot tone-${item.tone === 'warn' ? 'warn' : 'muted'}" aria-hidden="true"></span>
+                    <span class="ag-event-title">${esc(item.title || 'CLI notice')}</span>
+                    ${item.time ? `<span class="hk-note hk-figures ag-push-end">${esc(fmtClock(item.time))}</span>` : ''}
+                </div>
+                ${item.text ? `<div class="ag-event-text">${esc(item.text)}</div>` : ''}
+            </div>
+        `;
+    }
+
+    if (item.kind === 'unknown') {
+        const open = isFoldOpen(itemFoldOverrides, item.id, isRaw);
+        const pretty = formatPrettyJson(item.raw);
+        return `
+            <div class="ag-fold ag-fold-unknown ${open ? 'open' : ''}">
+                <button type="button" class="ag-fold-line" data-toggle-item="${esc(item.id)}" aria-expanded="${open}">
+                    <span class="ag-fold-chevron">${iconSvg(open ? 'opens-here' : 'opens-screen')}</span>
+                    <span class="hk-badge small warn">Unknown event</span>
+                    <span class="ag-mono ag-fold-summary">${esc(item.eventType)}</span>
+                    <span class="hk-note hk-figures ag-push-end">${esc(fmtClock(item.time))}</span>
+                </button>
+                ${open ? `
+                    <div class="ag-fold-body">
+                        <div class="ag-code-label-row">
+                            <span class="ag-code-label">Raw payload</span>
+                            <button type="button" class="ag-micro-pill" data-copy-text="${esc(pretty)}" title="Copy JSON payload">Copy</button>
+                        </div>
+                        <pre class="ag-code-block ag-code-scroll">${esc(pretty)}</pre>
+                    </div>
+                ` : ''}
             </div>
         `;
     }
 
     if (item.kind === 'permission') {
         if (item.resolved) {
+            const isDenied = item.resolved === 'denied';
+            const isCancelled = item.resolved === 'cancelled';
+            const toneCls = isDenied ? 'is-denied' : isCancelled ? 'is-cancelled' : '';
             return `
-                <div class="ag-resolved-inline">
-                    ${iconSvg(item.resolved === 'denied' || item.resolved === 'cancelled' ? 'close' : 'done')}
+                <div class="ag-resolved-inline ${toneCls}">
+                    ${iconSvg(isDenied || isCancelled ? 'close' : 'done')}
                     <span>Permission ${esc(item.resolved)}: <strong>${esc(item.summary)}</strong></span>
                 </div>
             `;
         }
+        const rules = Array.isArray(item.suggestedRules)
+            ? item.suggestedRules.filter(Boolean)
+            : (item.suggestedRule ? [item.suggestedRule] : []);
         return `
             <div class="ag-inline-card" role="region" aria-label="Permission request">
                 <div class="ag-inline-card-head">
@@ -2357,9 +2895,14 @@ function renderSingleWorkItem(item, transcript, canSend = true) {
                     <span class="hk-note">${esc(item.summary)}</span>
                 </div>
                 <pre class="ag-code-block">${esc(item.detail)}</pre>
+                ${rules.length ? `
+                    <div class="ag-perm-rules">
+                        ${rules.map(r => `<div class="ag-perm-rule hk-note"><span class="ag-perm-rule-label">Rule:</span> <span class="ag-mono">${esc(r)}</span></div>`).join('')}
+                    </div>
+                ` : ''}
                 <div class="ag-inline-card-actions">
                     <button type="button" class="hk-button small primary" data-perm-id="${esc(item.id)}" data-perm-act="allowed once" ${canSend ? '' : 'disabled'}>Allow once</button>
-                    <button type="button" class="hk-button small" data-perm-id="${esc(item.id)}" data-perm-act="always allowed" title="${esc(item.suggestedRule)}" ${canSend ? '' : 'disabled'}>Always allow</button>
+                    ${rules.length ? `<button type="button" class="hk-button small" data-perm-id="${esc(item.id)}" data-perm-act="always allowed" title="${esc(rules.join('; '))}" ${canSend ? '' : 'disabled'}>Always allow</button>` : ''}
                     <button type="button" class="hk-button small danger" data-perm-id="${esc(item.id)}" data-perm-act="denied" ${canSend ? '' : 'disabled'}>Deny</button>
                 </div>
             </div>
@@ -2375,27 +2918,42 @@ function renderSingleWorkItem(item, transcript, canSend = true) {
                 </div>
             `;
         }
+        const qKey = `${sessionId}:${item.id}`;
+        const ownDraft = questionDrafts.get(qKey) ?? '';
+        const selected = questionMultiDrafts.get(qKey) ?? new Set();
+        const isMulti = Boolean(item.multiSelect);
+        const canSubmitOwn = canSend && ownDraft.trim().length > 0;
+        const canSubmitMulti = canSend && (selected.size > 0 || ownDraft.trim().length > 0);
         return `
             <div class="ag-inline-card" role="region" aria-label="Question from session">
                 <div class="ag-inline-card-head">
                     <span class="ag-state-dot tone-warn" aria-hidden="true"></span>
                     <span class="ag-inline-card-title">${esc(item.prompt)}</span>
+                    ${isMulti ? '<span class="hk-note ag-push-end">Select one or more</span>' : ''}
                 </div>
                 <div class="hk-answers">
-                    ${item.options.map(opt => `
-                        <button type="button" class="hk-answer" data-question-id="${esc(item.id)}" data-answer-label="${esc(opt.label)}" ${canSend ? '' : 'disabled'}>
-                            <span>${esc(opt.label)}</span>
-                            <span class="hk-note">${esc(opt.detail)}</span>
-                        </button>
-                    `).join('')}
+                    ${item.options.map(opt => {
+                        const picked = isMulti && selected.has(opt.label);
+                        return `
+                            <button type="button" class="hk-answer ${picked ? 'is-selected' : ''}" ${isMulti ? `data-question-multi="${esc(item.id)}" aria-pressed="${picked}"` : `data-question-id="${esc(item.id)}"`} data-answer-label="${esc(opt.label)}" ${canSend ? '' : 'disabled'}>
+                                <span>${esc(opt.label)}</span>
+                                <span class="hk-note">${esc(opt.detail)}</span>
+                            </button>
+                        `;
+                    }).join('')}
                     ${item.allowOwn ? `
                         <div class="hk-answer hk-own">
                             <span>Own answer</span>
-                            <input type="text" class="ag-own-input" data-own-input="${esc(item.id)}" placeholder="Type another answer…" ${canSend ? '' : 'disabled'}>
-                            <button type="button" class="hk-button small primary" data-question-own="${esc(item.id)}" ${canSend ? '' : 'disabled'}>Send</button>
+                            <input type="text" class="ag-own-input" data-own-input="${esc(item.id)}" value="${esc(ownDraft)}" placeholder="Type another answer…" ${canSend ? '' : 'disabled'}>
+                            ${!isMulti ? `<button type="button" class="hk-button small primary" data-question-own="${esc(item.id)}" ${canSubmitOwn ? '' : 'disabled'}>Send</button>` : ''}
                         </div>
                     ` : ''}
                 </div>
+                ${isMulti ? `
+                    <div class="ag-inline-card-actions">
+                        <button type="button" class="hk-button small primary" data-question-multi-submit="${esc(item.id)}" ${canSubmitMulti ? '' : 'disabled'}>Submit selection</button>
+                    </div>
+                ` : ''}
             </div>
         `;
     }
@@ -3061,9 +3619,39 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     const closeFind = () => {
         const st = getFindState(paneId);
         st.open = false;
+        st.autoExpandedQuery = '';
+        st.scrollPending = false;
         findBar?.classList.add('is-hidden');
         host.querySelector('[data-act="find-in-session"]')?.classList.remove('ag-icon-lit');
         clearPaneFindHighlights(paneId, host.ownerDocument);
+        const target = st.returnFocusEl;
+        const sel = st.returnFocusSelector;
+        st.returnFocusEl = null;
+        st.returnFocusSelector = null;
+        if (target && target.isConnected && (!findBar || !findBar.contains(target))) {
+            target.focus({ preventScroll: true });
+        } else if (sel) {
+            host.querySelector(sel)?.focus({ preventScroll: true });
+        } else {
+            host.querySelector('[data-act="find-in-session"]')?.focus({ preventScroll: true });
+        }
+    };
+
+    const expandHiddenFindMatches = () => {
+        const st = getFindState(paneId);
+        const needle = (st.query ?? '').trim().toLowerCase();
+        if (!needle) return;
+        const curState = store.get();
+        const curSess = curState.sessions.find(x => x.id === session.id);
+        if (!curSess) return;
+        const hidden = scanHiddenFindMatches(curSess, normalizeTranscript(curState), needle);
+        if (!hidden.count) return;
+        st.autoExpandedQuery = needle;
+        st.scrollPending = true;
+        for (const gid of hidden.groupIds) groupFoldOverrides.set(gid, true);
+        for (const iid of hidden.itemIds) itemFoldOverrides.set(iid, true);
+        for (const did of hidden.diffIds) diffFoldOverrides.set(did, true);
+        store.update(() => {});
     };
 
     const stepFind = delta => {
@@ -3076,9 +3664,11 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const st = getFindState(paneId);
         st.query = findInput.value;
         st.activeIndex = 0;
-        applyFindHighlights(host, paneId, { scrollToCurrent: true });
+        st.autoExpandedQuery = '';
+        applyFindHighlights(host, paneId, { scrollToCurrent: true, allowAutoExpand: true });
     });
     findInput?.addEventListener('keydown', e => {
+        if (e.isComposing) return;
         if (e.key === 'Enter') {
             e.preventDefault();
             stepFind(e.shiftKey ? -1 : 1);
@@ -3088,6 +3678,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             closeFind();
         }
     });
+    host.querySelector('[data-find-expand]')?.addEventListener('click', expandHiddenFindMatches);
     host.querySelector('[data-find-prev]')?.addEventListener('click', () => stepFind(-1));
     host.querySelector('[data-find-next]')?.addEventListener('click', () => stepFind(1));
     host.querySelector('[data-find-close]')?.addEventListener('click', closeFind);
@@ -3141,6 +3732,15 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 target.queuedMessages = [];
             }
             recomputeWaitingState(target, 'idle');
+            const lastItem = target.items[target.items.length - 1];
+            if (lastItem?.kind !== 'interrupted') {
+                target.items.push({
+                    id: `int-${Date.now()}`,
+                    kind: 'interrupted',
+                    time: Date.now(),
+                    text: 'Turn interrupted by owner',
+                });
+            }
             target.updatedAt = Date.now();
         });
         const switched = maybeRunSwitchAtNextStop();
@@ -3209,12 +3809,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             e.stopPropagation();
             const text = copyBtn.dataset.copyText;
             copyText(text, 'Copied');
-            const labelSpan = copyBtn.querySelector('span');
-            if (labelSpan) {
-                const orig = labelSpan.textContent;
-                labelSpan.textContent = 'Copied';
-                setTimeout(() => { if (labelSpan.isConnected) labelSpan.textContent = orig; }, 1200);
-            }
+            flashCopyButton(copyBtn);
             return;
         }
 
@@ -3227,7 +3822,36 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             return;
         }
 
-        const jumpToStreamCard = (selector, onExpand) => {
+        const diffWrapBtn = e.target.closest('[data-diff-inline-wrap]');
+        if (diffWrapBtn) {
+            const card = diffWrapBtn.closest('.ag-diff-card');
+            const on = Boolean(card?.classList.toggle('is-wrapped'));
+            diffWrapBtn.classList.toggle('is-active', on);
+            diffWrapBtn.setAttribute('aria-pressed', String(on));
+            return;
+        }
+
+        const toolWrapBtn = e.target.closest('[data-tool-wrap]');
+        if (toolWrapBtn) {
+            const block = toolWrapBtn.closest('[data-tool-io]');
+            const on = Boolean(block?.classList.toggle('is-wrapped'));
+            toolWrapBtn.classList.toggle('is-active', on);
+            toolWrapBtn.setAttribute('aria-pressed', String(on));
+            return;
+        }
+
+        const toolExpandBtn = e.target.closest('[data-tool-expand]');
+        if (toolExpandBtn) {
+            const block = toolExpandBtn.closest('[data-tool-io]');
+            const pre = block?.querySelector('.ag-code-scroll');
+            const on = Boolean(pre?.classList.toggle('is-expanded'));
+            toolExpandBtn.classList.toggle('is-active', on);
+            toolExpandBtn.setAttribute('aria-pressed', String(on));
+            toolExpandBtn.textContent = on ? 'Collapse' : 'Expand';
+            return;
+        }
+
+        const jumpToStreamCard = (selector, targetItemId, onExpand) => {
             const getLiveHost = () => (
                 host.isConnected
                     ? host
@@ -3255,8 +3879,21 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 return;
             }
             onExpand?.();
-            for (const el of liveNow.querySelectorAll('[data-toggle-group]')) {
-                expandedGroups.add(el.dataset.toggleGroup);
+            let expandedTargetGroup = false;
+            if (targetItemId) {
+                for (const grp of liveNow.querySelectorAll('.ag-work-group[data-group-items]')) {
+                    const ids = (grp.dataset.groupItems || '').split(',');
+                    if (ids.includes(targetItemId) && grp.dataset.groupId) {
+                        groupFoldOverrides.set(grp.dataset.groupId, true);
+                        expandedTargetGroup = true;
+                        break;
+                    }
+                }
+            }
+            if (!expandedTargetGroup) {
+                for (const el of liveNow.querySelectorAll('[data-toggle-group]')) {
+                    groupFoldOverrides.set(el.dataset.toggleGroup, true);
+                }
             }
             store.update(() => {});
             requestAnimationFrame(() => {
@@ -3272,7 +3909,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             const curSess = store.get().sessions.find(x => x.id === session.id) ?? session;
             openDiffReviewDialog(host.ownerDocument, curSess, file, diffId => {
                 if (!diffId) return;
-                jumpToStreamCard(`[data-diff-card="${CSS.escape(diffId)}"]`, () => expandedDiffs.add(diffId));
+                jumpToStreamCard(`[data-diff-card="${CSS.escape(diffId)}"]`, diffId, () => diffFoldOverrides.set(diffId, true));
             });
             return;
         }
@@ -3281,7 +3918,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         if (jumpDiffBtn) {
             const diffId = jumpDiffBtn.dataset.jumpDiff;
             if (diffId) {
-                jumpToStreamCard(`[data-diff-card="${CSS.escape(diffId)}"]`, () => expandedDiffs.add(diffId));
+                jumpToStreamCard(`[data-diff-card="${CSS.escape(diffId)}"]`, diffId, () => diffFoldOverrides.set(diffId, true));
             }
             return;
         }
@@ -3292,15 +3929,15 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             const pop = jumpSubBtn.closest('hk-popover');
             if (pop) close(pop, 'pick');
             if (subId) {
-                const alreadyOpen = expandedItems.has(subId);
-                expandedItems.add(subId);
                 const sel = `[data-subagent-card="${CSS.escape(subId)}"]`;
                 const existing = host.querySelector(sel);
-                if (existing && !alreadyOpen && !existing.classList.contains('open')) {
+                const alreadyOpen = existing?.classList.contains('open') ?? false;
+                itemFoldOverrides.set(subId, true);
+                if (existing && !alreadyOpen) {
                     store.update(() => {});
-                    requestAnimationFrame(() => jumpToStreamCard(sel));
+                    requestAnimationFrame(() => jumpToStreamCard(sel, subId));
                 } else {
-                    jumpToStreamCard(sel, () => expandedItems.add(subId));
+                    jumpToStreamCard(sel, subId, () => itemFoldOverrides.set(subId, true));
                 }
             }
             return;
@@ -3590,8 +4227,8 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const toggleGroupBtn = e.target.closest('[data-toggle-group]');
         if (toggleGroupBtn) {
             const id = toggleGroupBtn.dataset.toggleGroup;
-            if (expandedGroups.has(id)) expandedGroups.delete(id);
-            else expandedGroups.add(id);
+            const curOpen = toggleGroupBtn.getAttribute('aria-expanded') === 'true';
+            groupFoldOverrides.set(id, !curOpen);
             store.update(() => {});
             return;
         }
@@ -3599,8 +4236,8 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const toggleBtn = e.target.closest('[data-toggle-item]');
         if (toggleBtn) {
             const id = toggleBtn.dataset.toggleItem;
-            if (expandedItems.has(id)) expandedItems.delete(id);
-            else expandedItems.add(id);
+            const curOpen = toggleBtn.getAttribute('aria-expanded') === 'true';
+            itemFoldOverrides.set(id, !curOpen);
             store.update(() => {});
             return;
         }
@@ -3608,8 +4245,8 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const diffBtn = e.target.closest('[data-toggle-diff]');
         if (diffBtn) {
             const id = diffBtn.dataset.toggleDiff;
-            if (expandedDiffs.has(id)) expandedDiffs.delete(id);
-            else expandedDiffs.add(id);
+            const curOpen = diffBtn.getAttribute('aria-expanded') === 'true';
+            diffFoldOverrides.set(id, !curOpen);
             store.update(() => {});
             return;
         }
@@ -3657,10 +4294,62 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             return;
         }
 
+        const qMultiBtn = e.target.closest('[data-question-multi]');
+        if (qMultiBtn) {
+            if (qMultiBtn.disabled) return;
+            const id = qMultiBtn.dataset.questionMulti;
+            const label = qMultiBtn.dataset.answerLabel;
+            const qKey = `${session.id}:${id}`;
+            let set = questionMultiDrafts.get(qKey);
+            if (!set) {
+                set = new Set();
+                questionMultiDrafts.set(qKey, set);
+            }
+            if (set.has(label)) set.delete(label);
+            else set.add(label);
+            const picked = set.has(label);
+            qMultiBtn.classList.toggle('is-selected', picked);
+            qMultiBtn.setAttribute('aria-pressed', String(picked));
+            const submitBtn = host.querySelector(`[data-question-multi-submit="${CSS.escape(id)}"]`);
+            const ownVal = (questionDrafts.get(qKey) ?? '').trim();
+            if (submitBtn) submitBtn.disabled = !canSendSession(session) || (set.size === 0 && !ownVal);
+            return;
+        }
+
+        const qMultiSubmit = e.target.closest('[data-question-multi-submit]');
+        if (qMultiSubmit) {
+            if (qMultiSubmit.disabled) return;
+            const id = qMultiSubmit.dataset.questionMultiSubmit;
+            const qKey = `${session.id}:${id}`;
+            const chosen = [...(questionMultiDrafts.get(qKey) ?? [])];
+            const ownVal = (host.querySelector(`[data-own-input="${CSS.escape(id)}"]`)?.value ?? questionDrafts.get(qKey) ?? '').trim();
+            if (ownVal) chosen.push(ownVal);
+            if (!chosen.length) return;
+            const combined = chosen.join(', ');
+            let applied = false;
+            store.update(s => {
+                const target = s.sessions.find(x => x.id === session.id);
+                if (!target || !canSendSession(target)) return;
+                const item = target.items.find(x => x.id === id);
+                if (!item || item.answered) return;
+                item.answered = combined;
+                recomputeWaitingState(target, 'working', 'Applying your answer');
+                target.updatedAt = Date.now();
+                applied = true;
+            });
+            if (applied) {
+                questionDrafts.delete(qKey);
+                questionMultiDrafts.delete(qKey);
+                say(`Sent answer: ${combined}`);
+            }
+            return;
+        }
+
         const qOwnBtn = e.target.closest('[data-question-own]');
         if (qOwnBtn) {
             if (qOwnBtn.disabled) return;
             const id = qOwnBtn.dataset.questionOwn;
+            const qKey = `${session.id}:${id}`;
             const input = host.querySelector(`[data-own-input="${CSS.escape(id)}"]`);
             const text = input?.value.trim();
             if (!text) return;
@@ -3675,16 +4364,41 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 target.updatedAt = Date.now();
                 applied = true;
             });
-            if (applied) say('Sent custom answer');
+            if (applied) {
+                questionDrafts.delete(qKey);
+                say('Sent custom answer');
+            }
             return;
         }
 
-        const bgBtn = e.target.closest('[data-stop-bg]');
+        const bgBtn = e.target.closest('[data-stop-bg], [data-stop-subagent]');
         if (bgBtn) {
-            const bgId = bgBtn.dataset.stopBg;
+            e.stopPropagation();
+            const bgId = bgBtn.dataset.stopBg || '';
+            const subId = bgBtn.dataset.stopSubagent || '';
             store.update(s => {
                 const target = s.sessions.find(x => x.id === session.id);
-                if (target) target.backgroundTasks = target.backgroundTasks.filter(t => t.id !== bgId);
+                if (!target) return;
+                const task = bgId ? target.backgroundTasks.find(t => t.id === bgId) : null;
+                if (bgId) {
+                    target.backgroundTasks = target.backgroundTasks.filter(t => t.id !== bgId);
+                }
+                const linkedSubId = subId || task?.itemId;
+                const subItem = target.items.find(
+                    x => x.kind === 'subagent' && ((linkedSubId && x.id === linkedSubId) || (bgId && x.bgId === bgId))
+                );
+                if (subItem && subItem.status === 'running') {
+                    subItem.status = 'stopped';
+                    subItem.duration = fmtElapsed(Date.now() - (subItem.startedAt ?? subItem.time ?? Date.now()));
+                }
+                const label = task?.label ?? (subItem ? `Subagent · ${subItem.role}` : 'background task');
+                target.items.push({
+                    id: `bg-ev-${Date.now()}`,
+                    kind: 'bg-event',
+                    time: Date.now(),
+                    text: `Stopped background task: ${label}`,
+                });
+                target.updatedAt = Date.now();
             });
             say('Stopped background task');
             maybeRunSwitchAtNextStop();
@@ -3733,6 +4447,35 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             }
         }
     }, { signal });
+
+    // Question "Own answer" draft persistence, live Send enable/disable, and Enter-to-submit.
+    for (const ownInput of host.querySelectorAll('[data-own-input]')) {
+        const qId = ownInput.dataset.ownInput;
+        const qKey = `${session.id}:${qId}`;
+        ownInput.addEventListener('input', () => {
+            const val = ownInput.value;
+            questionDrafts.set(qKey, val);
+            const curSess = store.get().sessions.find(x => x.id === session.id) ?? session;
+            const allowSend = canSendSession(curSess);
+            const ownBtn = host.querySelector(`[data-question-own="${CSS.escape(qId)}"]`);
+            if (ownBtn) ownBtn.disabled = !allowSend || !val.trim();
+            const multiBtn = host.querySelector(`[data-question-multi-submit="${CSS.escape(qId)}"]`);
+            if (multiBtn) {
+                const pickedCount = questionMultiDrafts.get(qKey)?.size ?? 0;
+                multiBtn.disabled = !allowSend || (pickedCount === 0 && !val.trim());
+            }
+        });
+        ownInput.addEventListener('keydown', e => {
+            if (e.isComposing) return;
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const ownBtn = host.querySelector(`[data-question-own="${CSS.escape(qId)}"]`);
+                const multiBtn = host.querySelector(`[data-question-multi-submit="${CSS.escape(qId)}"]`);
+                if (ownBtn && !ownBtn.disabled) ownBtn.click();
+                else if (multiBtn && !multiBtn.disabled) multiBtn.click();
+            }
+        });
+    }
 
     // Inspector card visibility checkboxes.
     for (const cb of host.querySelectorAll('[data-insp-visible]')) {

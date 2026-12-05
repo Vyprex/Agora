@@ -296,7 +296,7 @@ export function stateLabel(session) {
 
 export function stateTone(session) {
     if (session.state === 'waiting' || session.state === 'stopped-limit' || session.state === 'stopped-restart' || session.failedResume || session.signedOutError) return 'warn';
-    if (session.state === 'working') return 'active';
+    if (session.state === 'working' || session.state === 'starting') return 'active';
     if (session.state === 'in-terminal') return 'muted';
     if (session.state === 'ended') return 'faint';
     return 'good';
