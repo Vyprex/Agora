@@ -20,7 +20,9 @@ import {
     fmtRemaining,
     fmtTokens,
     normalizeTranscript,
+    orderAccountsForSwitch,
     permissionModeLabel,
+    pruneEmptyCountdowns,
     stateLabel,
     stateTone,
 } from './format.js';
@@ -39,6 +41,75 @@ const pendingInspectorFocusByPane = new Map(); // paneId -> cardId
 const hostAbortControllers = new WeakMap();
 const activeSessionCleanups = new Set();
 
+const AT_BOTTOM_THRESHOLD = 48;
+const scrollBehavior = () => (isReducedMotion() ? 'auto' : 'smooth');
+const canSendSession = sess => Boolean(sess && !['ended', 'in-terminal', 'stopped-restart', 'stopped-limit'].includes(sess.state));
+const canSwitchSession = sess => Boolean(sess && !['ended', 'in-terminal', 'stopped-restart'].includes(sess.state));
+
+/** Clears transient per-pane/per-session UI state when prototype data resets. */
+export function resetSessionViewState() {
+    expandedItems.clear();
+    expandedDiffs.clear();
+    expandedGroups.clear();
+    composerDrafts.clear();
+    composerAttachments.clear();
+    findStates.clear();
+    findRangesByPane.clear();
+    scrollStateByPane.clear();
+    pendingInspectorFocusByPane.clear();
+    pruneFindHighlights(document);
+}
+
+/** Merges returned text and attachments into the session's composer without clobbering existing draft. */
+function returnDraftToComposer(sessionId, text = '', files = [], images = []) {
+    const incoming = String(text ?? '');
+    const existing = composerDrafts.get(sessionId) ?? '';
+    if (incoming.trim()) {
+        if (existing.trim() && existing.trim() !== incoming.trim()) {
+            composerDrafts.set(sessionId, `${incoming}\n\n${existing}`);
+        } else {
+            composerDrafts.set(sessionId, incoming);
+        }
+    }
+    const list = attachmentsOf(sessionId);
+    const hasPair = (kind, label) => list.some(a => a.kind === kind && a.label === label);
+    for (const f of files ?? []) {
+        if (f && !hasPair('file', f)) list.push({ kind: 'file', label: f });
+    }
+    for (const img of images ?? []) {
+        if (img && !hasPair('image', img)) list.push({ kind: 'image', label: img });
+    }
+}
+
+/** Returns dropped queued messages (with attachments) back to the composer box (§6.3). */
+export function returnQueuedToComposer(sessionId, queuedList = []) {
+    for (const q of queuedList ?? []) {
+        if (!q) continue;
+        returnDraftToComposer(sessionId, q.text ?? '', q.files ?? [], q.images ?? []);
+    }
+}
+
+function recomputeWaitingState(target, fallbackState = 'idle', activeLabel = 'Working') {
+    const pendingPerm = (target.items ?? []).some(it => it.kind === 'permission' && !it.resolved);
+    if (pendingPerm) {
+        target.state = 'waiting';
+        target.waitingKind = 'permission';
+        return;
+    }
+    const pendingQuestion = (target.items ?? []).some(it => it.kind === 'question' && !it.answered);
+    if (pendingQuestion) {
+        target.state = 'waiting';
+        target.waitingKind = 'question';
+        return;
+    }
+    target.state = fallbackState;
+    target.waitingKind = null;
+    if (fallbackState === 'working') {
+        target.activeStepStartedAt = Date.now();
+        target.activeStepLabel = activeLabel;
+    }
+}
+
 function cancelActiveSessionInteractions() {
     for (const fn of [...activeSessionCleanups]) {
         activeSessionCleanups.delete(fn);
@@ -56,7 +127,7 @@ export function capturePaneState(container) {
         const sid = root.dataset.sessionView;
         const stream = root.querySelector('[data-stream]');
         if (pid && sid && stream) {
-            const atBottom = stream.scrollTop + stream.clientHeight >= stream.scrollHeight - 40;
+            const atBottom = stream.scrollTop + stream.clientHeight >= stream.scrollHeight - AT_BOTTOM_THRESHOLD;
             scrollStateByPane.set(pid, {
                 sessionId: sid,
                 atBottom,
@@ -384,7 +455,7 @@ function applyFindHighlights(host, paneId, { scrollToCurrent = false } = {}) {
         const streamRect = streamEl.getBoundingClientRect();
         if (rangeRect.width || rangeRect.height) {
             const targetTop = streamEl.scrollTop + (rangeRect.top - streamRect.top) - (streamRect.height - rangeRect.height) / 2;
-            streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+            streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: scrollBehavior() });
         }
     }
 }
@@ -455,7 +526,7 @@ export function openContextDialog(doc, session, store) {
     const bd = stats.contextBreakdown;
     const pct = Math.round((bd.used / Math.max(1, bd.max)) * 100);
     const hasCompact = Boolean(acc?.offer.commands?.some(c => c.name === '/compact'));
-    const takesCommands = !['ended', 'in-terminal', 'stopped-restart'].includes(session.state);
+    const canSend = canSendSession(session);
 
     const segs = [
         { key: 'system', label: 'System & project rules', tokens: bd.system, cls: 'seg-system' },
@@ -517,7 +588,7 @@ export function openContextDialog(doc, session, store) {
 
             <div class="hk-dialog-actions">
                 ${hasCompact ? `
-                    <button type="button" class="hk-button" id="ag-ctx-compact-btn" ${takesCommands ? '' : 'disabled'}>
+                    <button type="button" class="hk-button" id="ag-ctx-compact-btn" ${canSend ? '' : 'disabled'}>
                         Run /compact
                     </button>
                 ` : ''}
@@ -527,9 +598,11 @@ export function openContextDialog(doc, session, store) {
     `;
 
     dlg.querySelector('#ag-ctx-compact-btn')?.addEventListener('click', () => {
+        let didCompact = false;
         store.update(s => {
             const target = s.sessions.find(x => x.id === session.id);
-            if (!target) return;
+            if (!target || !canSendSession(target)) return;
+            didCompact = true;
             const before = target.contextUsed;
             const after = Math.max(18_000, Math.round(before * 0.42));
             target.contextUsed = after;
@@ -548,7 +621,7 @@ export function openContextDialog(doc, session, store) {
             target.updatedAt = Date.now();
         });
         closeDialog(dlg, 'pick');
-        say('Compacted context window');
+        if (didCompact) say('Compacted context window');
     });
 
     openDialog(dlg);
@@ -708,6 +781,7 @@ function openDiffReviewDialog(doc, session, initialFile, onShowInChat) {
 }
 
 function openRewindDialog(doc, session, msgId, store) {
+    if (!canSendSession(session) || session.state === 'working') return;
     let dlg = doc.getElementById('ag-rewind-dialog');
     if (!dlg) {
         dlg = doc.createElement('dialog');
@@ -717,9 +791,22 @@ function openRewindDialog(doc, session, msgId, store) {
         doc.body.append(dlg);
     }
 
-    const item = session.items.find(x => x.id === msgId);
+    const idx0 = session.items.findIndex(x => x.id === msgId);
+    if (idx0 < 0) return;
+    const item = session.items[idx0];
     const isUser = item?.kind === 'user';
+    const cutStart = isUser ? idx0 : idx0 + 1;
+    const affected = session.items.slice(cutStart);
+    const droppedCount = affected.length;
+    const diffItems = affected.filter(it => it.kind === 'diff');
+    const revertedDiffs = diffItems.length;
+    const revertedFiles = new Set(diffItems.map(it => it.file)).size;
     const preview = (item?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 96);
+
+    const diffSummary = revertedDiffs > 0
+        ? `Revert ${revertedDiffs} ${revertedDiffs === 1 ? 'edit' : 'edits'} (${revertedFiles} ${revertedFiles === 1 ? 'file' : 'files'})`
+        : 'No file edits to revert';
+    const dropSummary = `drop ${droppedCount} ${droppedCount === 1 ? 'item' : 'items'}`;
 
     dlg.innerHTML = `
         <div class="hk-dialog-body">
@@ -731,15 +818,15 @@ function openRewindDialog(doc, session, msgId, store) {
             <div class="hk-answers">
                 <button type="button" class="hk-answer" data-rewind-mode="both">
                     <span>Files &amp; conversation</span>
-                    <span class="hk-note">${isUser ? 'Revert edits from this prompt onward, drop it and later messages, and restore its text to the box' : 'Revert edits made after this point and drop later messages'}</span>
+                    <span class="hk-note">${esc(diffSummary)}, ${esc(dropSummary)}${isUser ? ', and restore prompt to box' : ''}</span>
                 </button>
                 <button type="button" class="hk-answer" data-rewind-mode="conversation">
                     <span>Conversation only</span>
-                    <span class="hk-note">${isUser ? 'Drop this prompt and later messages, restore its text to the box, and keep files on disk' : 'Drop later messages and keep current files on disk'}</span>
+                    <span class="hk-note">${esc(dropSummary.charAt(0).toUpperCase() + dropSummary.slice(1))}${isUser ? ', restore prompt to box,' : ''} and keep files on disk</span>
                 </button>
-                <button type="button" class="hk-answer" data-rewind-mode="files">
+                <button type="button" class="hk-answer" data-rewind-mode="files" ${revertedDiffs === 0 ? 'disabled' : ''}>
                     <span>Files only</span>
-                    <span class="hk-note">${isUser ? 'Revert file edits made from this prompt onward and keep the conversation' : 'Revert file edits made after this point and keep the conversation'}</span>
+                    <span class="hk-note">${revertedDiffs === 0 ? 'No file edits after this point to revert' : `${esc(diffSummary)} and keep the conversation`}</span>
                 </button>
             </div>
             <div class="hk-dialog-actions">
@@ -750,33 +837,50 @@ function openRewindDialog(doc, session, msgId, store) {
 
     dlg.onclick = e => {
         const btn = e.target.closest('[data-rewind-mode]');
-        if (!btn) return;
+        if (!btn || btn.disabled) return;
         const mode = btn.dataset.rewindMode;
         closeDialog(dlg, 'pick');
-        let restoredText = null;
+        let restoredPrompt = false;
+        let didRewind = false;
         store.update(s => {
             const target = s.sessions.find(x => x.id === session.id);
-            if (!target) return;
+            if (!target || !canSendSession(target) || target.state === 'working') return;
             const idx = target.items.findIndex(x => x.id === msgId);
             if (idx < 0) return;
             const targetItem = target.items[idx];
             const cutBefore = targetItem?.kind === 'user';
+            const prevLen = target.items.length;
             if (mode === 'both' || mode === 'conversation') {
                 if (cutBefore) {
-                    restoredText = targetItem.text ?? '';
-                    composerDrafts.set(session.id, restoredText);
+                    restoredPrompt = true;
+                    returnDraftToComposer(session.id, targetItem.text ?? '', targetItem.files ?? [], targetItem.images ?? []);
                     target.items = target.items.slice(0, idx);
                 } else {
                     target.items = target.items.slice(0, idx + 1);
                 }
+                const ratio = target.items.length / Math.max(1, prevLen);
+                const bd = target.contextBreakdown;
+                const floor = bd ? (bd.system + bd.tools) : Math.round((target.contextUsed || 0) * 0.22);
+                const variableBefore = Math.max(0, (target.contextUsed || 0) - floor);
+                const nextUsed = Math.round(floor + variableBefore * ratio);
+                target.contextUsed = nextUsed;
+                if (bd) {
+                    const rem = Math.max(0, nextUsed - bd.system - bd.tools);
+                    const oldVar = Math.max(1, bd.messages + bd.outputs);
+                    bd.messages = Math.round(rem * (bd.messages / oldVar));
+                    bd.outputs = Math.max(0, rem - bd.messages);
+                }
+                recomputeWaitingState(target, 'idle');
+                didRewind = true;
             } else if (mode === 'files') {
                 target.items = target.items.filter((it, i) => (cutBefore ? i < idx : i <= idx) || it.kind !== 'diff');
+                recomputeWaitingState(target, target.state);
+                didRewind = true;
             }
-            target.state = 'idle';
-            target.waitingKind = null;
-            target.updatedAt = Date.now();
+            if (didRewind) target.updatedAt = Date.now();
         });
-        if (restoredText !== null) {
+        if (!didRewind) return;
+        if (restoredPrompt) {
             requestAnimationFrame(() => {
                 const ta = doc.querySelector(`[data-session-view="${CSS.escape(session.id)}"] [data-composer-input]`);
                 if (ta) {
@@ -786,8 +890,8 @@ function openRewindDialog(doc, session, msgId, store) {
             });
         }
         const labels = {
-            both: restoredText !== null ? 'Rewound files and conversation; prompt restored to box' : 'Rewound files and conversation to that point',
-            conversation: restoredText !== null ? 'Rewound conversation only; prompt restored to box' : 'Rewound conversation only (files kept)',
+            both: restoredPrompt ? 'Rewound files and conversation; prompt restored to box' : 'Rewound files and conversation to that point',
+            conversation: restoredPrompt ? 'Rewound conversation only; prompt restored to box' : 'Rewound conversation only (files kept)',
             files: 'Reverted file edits from that point onward (conversation kept)',
         };
         say(labels[mode] ?? 'Rewound session');
@@ -891,13 +995,13 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const state = store.get();
     const cli = state.clis[session.cli];
     const acc = state.accounts.find(a => a.id === session.accountId);
-    const otherAccounts = state.accounts.filter(a => a.cli === session.cli && a.id !== session.accountId);
-    const firstReadyOther = otherAccounts.find(a => a.state === 'ready') ?? otherAccounts.find(a => a.state === 'on-credits');
-    const firstNonCreditOther = otherAccounts.find(a => a.state === 'ready');
+    const firstReadyOther = orderAccountsForSwitch(state, session.cli, session.accountId, { allowCredits: true }).eligible[0] ?? null;
+    const firstNonCreditOther = orderAccountsForSwitch(state, session.cli, session.accountId, { allowCredits: false }).eligible[0] ?? null;
     const countdown = session.countdownId ? state.countdowns.find(c => c.id === session.countdownId && c.active) : null;
     const now = Date.now();
     const tone = stateTone(session);
-    const takesCommands = !['ended', 'in-terminal', 'stopped-restart'].includes(session.state);
+    const canSend = canSendSession(session);
+    const canSwitch = canSwitchSession(session);
     const hasBg = (session.backgroundTasks?.length ?? 0) > 0;
     const transcript = normalizeTranscript(state);
     const stats = computeSessionStats(session);
@@ -985,7 +1089,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
         </div>
     ` : '';
 
-    const streamHtml = renderStreamBody(session, cli, transcript, now, takesCommands);
+    const streamHtml = renderStreamBody(session, cli, transcript, now, canSend);
     const userMessages = session.items.filter(item => item.kind === 'user');
     const hasJumpRail = userMessages.length >= 2;
 
@@ -1021,12 +1125,13 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
     const idModelPop = `${paneId}-model-pop`;
     const idModeMenu = `${paneId}-mode-menu`;
 
-    // Capture prior scroll position for the same pane + session before DOM replacement.
+    // Capture prior scroll position for the previously rendered session in this host before DOM replacement.
     const existingStream = host.querySelector('[data-stream]');
-    if (existingStream) {
-        const atBottom = existingStream.scrollTop + existingStream.clientHeight >= existingStream.scrollHeight - 40;
+    const existingSessionId = host.querySelector('[data-session-view]')?.dataset.sessionView;
+    if (existingStream && existingSessionId) {
+        const atBottom = existingStream.scrollTop + existingStream.clientHeight >= existingStream.scrollHeight - AT_BOTTOM_THRESHOLD;
         scrollStateByPane.set(paneId, {
-            sessionId: session.id,
+            sessionId: existingSessionId,
             atBottom,
             scrollTop: existingStream.scrollTop,
         });
@@ -1122,7 +1227,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                     </div>
 
                     ${renderComposer({
-                        session, cli, acc, takesCommands, draft, attached,
+                        session, cli, acc, canSend, draft, attached,
                         contextRatio, contextPct, contextWarn,
                         efforts, resolvedEffort,
                         idModelPop, idModeMenu, state,
@@ -1132,18 +1237,18 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                 <div class="ag-inspector-backdrop" data-act="toggle-inspector" aria-hidden="true"></div>
                 <div class="ag-inspector-wrap" ${inspectorOpen ? '' : 'inert'}>
                     ${renderInspector({
-                        session, state, cli, acc, stats, now, takesCommands, idInspCustomize,
+                        session, state, cli, acc, stats, now, canSend, canSwitch, idInspCustomize,
                     })}
                 </div>
             </div>
         </div>
 
         <hk-popover id="${esc(idAccountPop)}" class="hk-popover ag-account-popover" label="Account and session details">
-            ${renderAccountPopover(session, cli, acc, now, takesCommands, hasBg)}
+            ${renderAccountPopover(session, cli, acc, now, canSwitch, hasBg)}
         </hk-popover>
 
         <hk-popover id="${esc(idTitlePop)}" class="hk-popover ag-title-popover" label="Session menu">
-            ${renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasBg })}
+            ${renderTitlePopover(session, state, cli, { isPopout, canSwitch, hasBg })}
         </hk-popover>
 
         <hk-popover id="${esc(idInspCustomize)}" class="hk-popover ag-insp-cust-popover" label="Customize inspector">
@@ -1197,13 +1302,19 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
 
 // --- Session Title Menu Popover ------------------------------------------------------------------
 
-function renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasBg }) {
+function renderTitlePopover(session, state, cli, { isPopout, canSwitch, hasBg }) {
     const sections = state.ui.customSections ?? [];
     const curSecName = sections.find(sec => sec.id === session.sectionId)?.name ?? 'None';
     const blockImmediate = session.state === 'working' || hasBg;
+    const openCliStateBlocked = ['in-terminal', 'ended', 'stopped-restart'].includes(session.state);
+    const disableOpenCli = blockImmediate || openCliStateBlocked;
     const blockReason = session.state === 'working'
         ? 'Wait for a stopping point or interrupt first'
-        : 'Stop running background work before handing over to the real CLI';
+        : hasBg
+            ? 'Stop running background work before handing over to the real CLI'
+            : session.state === 'in-terminal'
+                ? 'Already running in your terminal'
+                : 'Session is not active';
 
     return `
         <div class="ag-pop-menu-list">
@@ -1266,7 +1377,7 @@ function renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasB
         <hr class="ag-pop-sep">
 
         <div class="ag-pop-menu-list">
-            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="switch-account" ${canSwitch ? '' : 'disabled'}>
                 ${iconSvg('switch-mode')}
                 <span>${blockImmediate ? 'Switch at next stop…' : 'Switch account…'}</span>
             </button>
@@ -1276,7 +1387,7 @@ function renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasB
                     <span>Fork as copy</span>
                 </button>
             ` : ''}
-            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="open-cli" ${blockImmediate ? `disabled title="${esc(blockReason)}"` : ''}>
+            <button type="button" class="hk-menu-item ag-pop-menu-item" data-act="open-cli" ${disableOpenCli ? `disabled title="${esc(blockReason)}"` : ''}>
                 ${iconSvg('leaves-app')}
                 <span>Open in real CLI</span>
             </button>
@@ -1315,7 +1426,7 @@ function renderTitlePopover(session, state, cli, { isPopout, takesCommands, hasB
 
 // --- Collapsible & Reorderable Right Session Inspector -------------------------------------------
 
-function renderInspector({ session, state, cli, acc, stats, now, takesCommands, idInspCustomize }) {
+function renderInspector({ session, state, cli, acc, stats, now, canSend, canSwitch, idInspCustomize }) {
     const order = state.ui.inspectorCardOrder ?? ['environment', 'context', 'stats', 'files', 'tasks'];
     const hidden = new Set(state.ui.inspectorHiddenCards ?? []);
     const collapsed = new Set(state.ui.inspectorCollapsedCards ?? []);
@@ -1351,7 +1462,7 @@ function renderInspector({ session, state, cli, acc, stats, now, takesCommands, 
 
             <div class="ag-inspector-scroll" data-inspector-cards>
                 ${visibleOrder.length ? visibleOrder.map(cardId => renderInspectorCard(cardId, {
-                    session, state, cli, acc, stats, now, takesCommands,
+                    session, state, cli, acc, stats, now, canSend, canSwitch,
                     isCollapsed: collapsed.has(cardId),
                 })).join('') : `
                     <div class="ag-insp-empty hk-note">
@@ -1364,7 +1475,7 @@ function renderInspector({ session, state, cli, acc, stats, now, takesCommands, 
 }
 
 function renderInspectorCard(cardId, ctx) {
-    const { session, state, cli, acc, stats, now, takesCommands, isCollapsed } = ctx;
+    const { session, state, cli, acc, stats, now, canSend, canSwitch, isCollapsed } = ctx;
     const title = INSPECTOR_CARDS[cardId];
     let badge = '';
     let bodyHtml = '';
@@ -1387,7 +1498,7 @@ function renderInspectorCard(cardId, ctx) {
                         <span class="hk-progress ${w.state === 'refused' ? 'halted' : ''} ag-pop-bar">
                             <span style="--value: ${Math.min(1, w.used).toFixed(3)}"></span>
                         </span>
-                        <div class="hk-note hk-figures" data-live-reset="${w.resetsAt}">Resets in ${esc(fmtRemaining(w.resetsAt, now))}</div>
+                        <div class="hk-note hk-figures" data-live-reset="${w.resetsAt}" data-live-reset-prefix="Resets in ">Resets in ${esc(fmtRemaining(w.resetsAt, now))}</div>
                     </div>
                 ` : ''}
 
@@ -1412,8 +1523,8 @@ function renderInspectorCard(cardId, ctx) {
                 </div>
 
                 <div class="ag-insp-env-actions">
-                    <button type="button" class="hk-button small quiet" data-act="add-attached-dir" ${takesCommands ? '' : 'disabled'}>+ Add folder</button>
-                    <button type="button" class="hk-button small quiet" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>${session.state === 'working' || session.backgroundTasks?.length ? 'Switch at stop' : 'Switch'}</button>
+                    <button type="button" class="hk-button small quiet" data-act="add-attached-dir" ${canSend ? '' : 'disabled'}>+ Add folder</button>
+                    <button type="button" class="hk-button small quiet" data-act="switch-account" ${canSwitch ? '' : 'disabled'}>${session.state === 'working' || session.backgroundTasks?.length ? 'Switch at stop' : 'Switch'}</button>
                 </div>
                 ${session.lacksAfterSwitch?.length ? `
                     <div class="ag-insp-note warn">Unavailable on ${esc(acc?.name ?? 'this account')}: ${esc(session.lacksAfterSwitch.join(', '))}</div>
@@ -1587,13 +1698,16 @@ function renderInspectorCustomizePopover(state) {
 
 // --- Account & Limits Popover --------------------------------------------------------------------
 
-function renderAccountPopover(session, cli, acc, now, takesCommands, hasBg = false) {
+function renderAccountPopover(session, cli, acc, now, canSwitch, hasBg = false) {
     const stale = acc && (now - acc.lastReadAt > 60 * 60_000);
     const windows = acc?.limits?.slice(0, 3) ?? [];
     const blockImmediate = session.state === 'working' || hasBg;
+    const disableOpenCli = blockImmediate || ['in-terminal', 'ended', 'stopped-restart'].includes(session.state);
     const blockReason = session.state === 'working'
         ? 'Wait for a stopping point or interrupt first'
-        : 'Stop running background work before handing over to the real CLI';
+        : hasBg
+            ? 'Stop running background work before handing over to the real CLI'
+            : 'Session is not active';
 
     return `
         <div class="ag-pop-section">
@@ -1602,8 +1716,12 @@ function renderAccountPopover(session, cli, acc, now, takesCommands, hasBg = fal
                     <div class="ag-pop-title">${esc(cli.name)} · ${esc(acc?.name ?? 'Unknown')}</div>
                     <div class="hk-note">${esc(acc?.plan ?? '')}${acc ? ` · Read ${esc(fmtAgo(acc.lastReadAt, now))}${acc.lastReadPc !== 'Desktop' ? ` (${esc(acc.lastReadPc)})` : ''}` : ''}</div>
                 </div>
-                ${stale ? '<span class="hk-badge small warn">Stale</span>' : ''}
+                <div class="ag-pop-head-end">
+                    ${stale ? '<span class="hk-badge small warn">Stale</span>' : ''}
+                    <button type="button" class="ag-insp-mini-btn" data-act="refresh-limits" title="Refresh limit figures">Refresh</button>
+                </div>
             </div>
+            ${stale ? '<div class="ag-insp-note warn">Figures are over an hour old — refresh before switching.</div>' : ''}
 
             ${windows.length ? `
                 <div class="ag-pop-limits">
@@ -1617,7 +1735,7 @@ function renderAccountPopover(session, cli, acc, now, takesCommands, hasBg = fal
                                 <span style="--value: ${Math.min(1, w.used).toFixed(3)}"></span>
                             </span>
                             <div class="ag-pop-limit-foot hk-note hk-figures">
-                                <span data-live-reset="${w.resetsAt}">Resets in ${esc(fmtRemaining(w.resetsAt, now))}</span>
+                                <span data-live-reset="${w.resetsAt}" data-live-reset-prefix="Resets in ">Resets in ${esc(fmtRemaining(w.resetsAt, now))}</span>
                                 ${w.pace ? `<span>${esc(w.pace)}</span>` : ''}
                             </div>
                         </div>
@@ -1671,11 +1789,11 @@ function renderAccountPopover(session, cli, acc, now, takesCommands, hasBg = fal
                     Resume session
                 </button>
             ` : `
-                <button type="button" class="hk-button small" data-act="switch-account" ${takesCommands ? '' : 'disabled'}>
+                <button type="button" class="hk-button small" data-act="switch-account" ${canSwitch ? '' : 'disabled'}>
                     ${iconSvg('switch-mode')}
                     ${blockImmediate ? 'Switch at next stop…' : 'Switch account…'}
                 </button>
-                <button type="button" class="hk-button small" data-act="open-cli" ${blockImmediate ? `disabled title="${esc(blockReason)}"` : ''}>
+                <button type="button" class="hk-button small" data-act="open-cli" ${disableOpenCli ? `disabled title="${esc(blockReason)}"` : ''}>
                     ${iconSvg('leaves-app')}
                     Open in real CLI
                 </button>
@@ -1726,7 +1844,7 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, firstNonCr
             <div class="hk-notice warn">
                 ${iconSvg('fault')}
                 <span class="hk-notice-text">
-                    <strong>Resume failed on ${esc(acc?.name ?? 'new account')}:</strong> ${esc(session.failedResume.error)}
+                    <strong>Resume failed on ${esc(acc?.name ?? 'new account')}:</strong> ${esc(session.failedResume.error)}${session.failedResume.automationsPaused ? ' Automations paused for this session until you act.' : ''}
                 </span>
                 <button type="button" class="hk-button small tint" data-action="switch-back" ${prevAcc?.state === 'ready' || prevAcc?.state === 'on-credits' ? '' : 'disabled title="Previous account has no room right now"'}>
                     Switch back
@@ -1755,7 +1873,7 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, firstNonCr
             <div class="hk-notice warn">
                 ${iconSvg('fault')}
                 <span class="hk-notice-text">
-                    <strong>${esc(acc.name)} is on usage credits</strong>${until ? ` until reset (<span class="hk-figures" data-live-reset="${until}">resets in ${esc(fmtRemaining(until, now))}</span>)` : ''}.
+                    <strong>${esc(acc.name)} is on usage credits</strong>${until ? ` until reset (<span class="hk-figures" data-live-reset="${until}" data-live-reset-prefix="resets in ">resets in ${esc(fmtRemaining(until, now))}</span>)` : ''}.
                 </span>
                 ${firstNonCreditOther ? `
                     <button type="button" class="hk-button small tint" data-action="switch-off-credits" ${hasBg ? `disabled title="${esc(bgTitle)}"` : ''}>Switch to ${esc(firstNonCreditOther.name)}</button>
@@ -1780,29 +1898,42 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, firstNonCr
                     </span>
                     <span class="hk-progress halted"><span data-countdown-bar="${esc(countdown.id)}" style="--value: ${progress.toFixed(3)}"></span></span>
                     <button type="button" class="hk-button small tint" data-action="cancel-countdown">Cancel</button>
-                    <button type="button" class="hk-button small primary" data-action="switch-and-continue" ${hasBg ? `disabled title="${esc(bgTitle)}"` : ''}>Switch now</button>
+                    <button type="button" class="hk-button small primary" data-action="switch-and-continue" data-target-account="${esc(countdown.toAccountId)}" ${hasBg ? `disabled title="${esc(bgTitle)}"` : ''}>Switch now</button>
                 </div>
             `);
         } else if (session.continueAtReset) {
             const resetAcc = state.accounts.find(a => a.id === session.continueAtReset.accountId);
+            const skippedCreditAcc = session.continueAtReset.automatic
+                ? state.accounts.find(a => a.cli === session.cli && a.id !== session.accountId && a.state === 'on-credits')
+                : null;
             parts.push(`
                 <div class="hk-notice">
                     ${iconSvg('waiting')}
                     <span class="hk-notice-text">
                         <strong>Continue at reset queued</strong> on ${esc(resetAcc?.name ?? 'account')}
-                        (resets in <span class="hk-figures" data-live-reset="${session.continueAtReset.resetsAt}">${esc(fmtRemaining(session.continueAtReset.resetsAt, now))}</span>).
+                        (resets in <span class="hk-figures" data-live-reset="${session.continueAtReset.resetsAt}" data-live-reset-prefix="">${esc(fmtRemaining(session.continueAtReset.resetsAt, now))}</span>).${skippedCreditAcc ? ` ${esc(skippedCreditAcc.name)} is on credits and was skipped by automation.` : ''}
                     </span>
                     <button type="button" class="hk-button small tint" data-action="cancel-reset-continue">Cancel</button>
                 </div>
             `);
         } else if (firstReadyOther) {
+            const exemptSuffix = session.exemptFromAutomations ? ' (exempt from automations)' : '';
+            const targetIsCredits = firstReadyOther.state === 'on-credits';
+            const targetModels = firstReadyOther.offer?.models ?? [];
+            const lacksModel = targetModels.length > 0 && !targetModels.some(m => m.id === session.model);
+            const fallbackLabel = lacksModel ? targetModels[0].label : null;
+            const extraNotes = [];
+            if (targetIsCredits) extraNotes.push(`${firstReadyOther.name} is paid from credits.`);
+            if (lacksModel) extraNotes.push(`${firstReadyOther.name} lacks ${modelShortName(state, session)} (falls back to ${fallbackLabel}).`);
+            if (hasBg) extraNotes.push('Stop background work to switch.');
+            const baseReason = String(session.limitReason || `${acc?.name ?? 'Account'} reached its limit`).replace(/\.+$/, '');
             parts.push(`
                 <div class="hk-notice warn">
                     ${iconSvg('fault')}
                     <span class="hk-notice-text">
-                        ${esc(session.limitReason || `${acc?.name ?? 'Account'} reached its limit.`)}${hasBg ? ' Stop background work to switch.' : ''}
+                        ${esc(baseReason)}${esc(exemptSuffix)}.${extraNotes.length ? ` ${esc(extraNotes.join(' '))}` : ''}
                     </span>
-                    <button type="button" class="hk-button small primary" data-action="switch-and-continue" ${hasBg ? `disabled title="${esc(bgTitle)}"` : ''}>Switch &amp; continue (${esc(firstReadyOther.name)})</button>
+                    <button type="button" class="hk-button small primary" data-action="switch-and-continue" ${hasBg ? `disabled title="${esc(bgTitle)}"` : ''}>Switch &amp; continue (${esc(firstReadyOther.name)}${targetIsCredits ? ' · credits' : ''})</button>
                     <button type="button" class="hk-button small tint" data-action="switch-only" ${hasBg ? `disabled title="${esc(bgTitle)}"` : ''}>Switch only</button>
                     ${stoppedSameAccount.length > 1 ? `
                         <button type="button" class="hk-button small tint" data-action="switch-all">Switch all (${stoppedSameAccount.length})</button>
@@ -1819,7 +1950,7 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, firstNonCr
                 <div class="hk-notice warn">
                     ${iconSvg('fault')}
                     <span class="hk-notice-text">
-                        Every ${esc(state.clis[session.cli].name)} account is refused. Earliest reset: <strong>${esc(earliest?.name ?? 'account')}</strong> in <span class="hk-figures" data-live-reset="${resetAt}">${esc(fmtRemaining(resetAt, now))}</span>.
+                        Every ${esc(state.clis[session.cli].name)} account is refused. Earliest reset: <strong>${esc(earliest?.name ?? 'account')}</strong> in <span class="hk-figures" data-live-reset="${resetAt}" data-live-reset-prefix="">${esc(fmtRemaining(resetAt, now))}</span>.
                     </span>
                     <button type="button" class="hk-button small tint" data-action="remind-reset">${session.remindAtReset ? 'Reminder set' : 'Remind me'}</button>
                     <button type="button" class="hk-button small primary" data-action="queue-continue-reset">Continue at reset</button>
@@ -1834,7 +1965,7 @@ function renderSessionNotices({ session, state, acc, firstReadyOther, firstNonCr
             <div class="hk-notice">
                 ${iconSvg('switch-mode')}
                 <span class="hk-notice-text">
-                    <strong>Switch at next stop</strong> to ${esc(targetAcc?.name ?? 'account')}.
+                    <strong>Switch at next stop</strong> to ${esc(targetAcc?.name ?? 'account')}${session.switchAtNextStop.note ? ` — ${esc(session.switchAtNextStop.note)}` : ''}.
                 </span>
                 <button type="button" class="hk-button small tint" data-action="cancel-next-stop">Cancel</button>
             </div>
@@ -1862,11 +1993,11 @@ function summarizeExploreGroup(items) {
     return `Explored ${bits.join(', ')}`;
 }
 
-function renderStreamBody(session, cli, transcript, now, takesCommands) {
+function renderStreamBody(session, cli, transcript, now, canSend) {
     const items = session.items ?? [];
     const out = [];
     const isCleanFold = transcript.preset === 'clean' && !transcript.showThinking && !transcript.expandDiffs;
-    const canRewindNow = Boolean(cli.supportsRewind && takesCommands && session.state !== 'working');
+    const canRewindNow = Boolean(cli.supportsRewind && canSend && session.state !== 'working');
 
     // Track diffs seen since the last user prompt so we can show a per-turn changed-files pill.
     let turnDiffs = [];
@@ -1907,7 +2038,7 @@ function renderStreamBody(session, cli, transcript, now, takesCommands) {
                         <span class="ag-work-pill-title">Worked</span>
                         <span class="hk-note">${esc(bits.join(' · ') || `${run.length} steps`)}</span>
                     </button>
-                    ${open ? `<div class="ag-work-rail">${run.map(sub => renderSingleWorkItem(sub, transcript)).join('')}</div>` : ''}
+                    ${open ? `<div class="ag-work-rail">${run.map(sub => renderSingleWorkItem(sub, transcript, canSend)).join('')}</div>` : ''}
                 </div>
             `);
             continue;
@@ -1930,12 +2061,12 @@ function renderStreamBody(session, cli, transcript, now, takesCommands) {
                             <span class="ag-work-pill-title">${esc(summarizeExploreGroup(run))}</span>
                             <span class="hk-note ag-truncate">${esc(run.map(r => r.arg.split('/').pop()).slice(0, 3).join(', '))}</span>
                         </button>
-                        ${open ? `<div class="ag-work-rail">${run.map(sub => renderSingleWorkItem(sub, transcript)).join('')}</div>` : ''}
+                        ${open ? `<div class="ag-work-rail">${run.map(sub => renderSingleWorkItem(sub, transcript, canSend)).join('')}</div>` : ''}
                     </div>
                 `);
                 continue;
             }
-            out.push(renderSingleWorkItem(run[0], transcript));
+            out.push(renderSingleWorkItem(run[0], transcript, canSend));
             continue;
         }
 
@@ -1953,7 +2084,7 @@ function renderStreamBody(session, cli, transcript, now, takesCommands) {
             continue;
         }
 
-        out.push(renderSingleWorkItem(item, transcript));
+        out.push(renderSingleWorkItem(item, transcript, canSend));
         i++;
     }
 
@@ -2071,7 +2202,7 @@ function renderDiffItem(item, transcript) {
     `;
 }
 
-function renderSingleWorkItem(item, transcript) {
+function renderSingleWorkItem(item, transcript, canSend = true) {
     const isRaw = transcript.preset === 'raw';
 
     if (item.kind === 'thinking') {
@@ -2213,7 +2344,7 @@ function renderSingleWorkItem(item, transcript) {
         if (item.resolved) {
             return `
                 <div class="ag-resolved-inline">
-                    ${iconSvg(item.resolved === 'denied' ? 'close' : 'done')}
+                    ${iconSvg(item.resolved === 'denied' || item.resolved === 'cancelled' ? 'close' : 'done')}
                     <span>Permission ${esc(item.resolved)}: <strong>${esc(item.summary)}</strong></span>
                 </div>
             `;
@@ -2227,9 +2358,9 @@ function renderSingleWorkItem(item, transcript) {
                 </div>
                 <pre class="ag-code-block">${esc(item.detail)}</pre>
                 <div class="ag-inline-card-actions">
-                    <button type="button" class="hk-button small primary" data-perm-id="${esc(item.id)}" data-perm-act="allowed once">Allow once</button>
-                    <button type="button" class="hk-button small" data-perm-id="${esc(item.id)}" data-perm-act="always allowed" title="${esc(item.suggestedRule)}">Always allow</button>
-                    <button type="button" class="hk-button small danger" data-perm-id="${esc(item.id)}" data-perm-act="denied">Deny</button>
+                    <button type="button" class="hk-button small primary" data-perm-id="${esc(item.id)}" data-perm-act="allowed once" ${canSend ? '' : 'disabled'}>Allow once</button>
+                    <button type="button" class="hk-button small" data-perm-id="${esc(item.id)}" data-perm-act="always allowed" title="${esc(item.suggestedRule)}" ${canSend ? '' : 'disabled'}>Always allow</button>
+                    <button type="button" class="hk-button small danger" data-perm-id="${esc(item.id)}" data-perm-act="denied" ${canSend ? '' : 'disabled'}>Deny</button>
                 </div>
             </div>
         `;
@@ -2252,7 +2383,7 @@ function renderSingleWorkItem(item, transcript) {
                 </div>
                 <div class="hk-answers">
                     ${item.options.map(opt => `
-                        <button type="button" class="hk-answer" data-question-id="${esc(item.id)}" data-answer-label="${esc(opt.label)}">
+                        <button type="button" class="hk-answer" data-question-id="${esc(item.id)}" data-answer-label="${esc(opt.label)}" ${canSend ? '' : 'disabled'}>
                             <span>${esc(opt.label)}</span>
                             <span class="hk-note">${esc(opt.detail)}</span>
                         </button>
@@ -2260,8 +2391,8 @@ function renderSingleWorkItem(item, transcript) {
                     ${item.allowOwn ? `
                         <div class="hk-answer hk-own">
                             <span>Own answer</span>
-                            <input type="text" class="ag-own-input" data-own-input="${esc(item.id)}" placeholder="Type another answer…">
-                            <button type="button" class="hk-button small primary" data-question-own="${esc(item.id)}">Send</button>
+                            <input type="text" class="ag-own-input" data-own-input="${esc(item.id)}" placeholder="Type another answer…" ${canSend ? '' : 'disabled'}>
+                            <button type="button" class="hk-button small primary" data-question-own="${esc(item.id)}" ${canSend ? '' : 'disabled'}>Send</button>
                         </div>
                     ` : ''}
                 </div>
@@ -2397,29 +2528,42 @@ function renderModelPopover(session, offerModels, efforts, resolvedEffort) {
 }
 
 function renderComposer({
-    session, cli, acc, takesCommands, draft, attached,
+    session, cli, acc, canSend, draft, attached,
     contextRatio, contextPct, contextWarn,
     efforts, resolvedEffort,
     idModelPop, idModeMenu, state,
 }) {
-    const queuedHtml = session.queuedMessage ? `
-        <div class="ag-queued-banner">
-            <span class="hk-badge small">Queued</span>
-            <span class="ag-queued-text">${esc(session.queuedMessage.text)}</span>
-            <button type="button" class="hk-button small primary" data-act="send-now">Send now</button>
-            <button type="button" class="hk-button small quiet" data-act="take-back">Edit</button>
+    const queuedList = Array.isArray(session.queuedMessages) ? session.queuedMessages : [];
+    const queuedHtml = queuedList.length ? `
+        <div class="ag-queued-stack">
+            ${queuedList.map((q, idx) => {
+                const attachCount = (q.files?.length ?? 0) + (q.images?.length ?? 0);
+                const attachNote = attachCount ? ` (+${attachCount} ${attachCount === 1 ? 'attachment' : 'attachments'})` : '';
+                return `
+                    <div class="ag-queued-banner">
+                        <span class="hk-badge small">${queuedList.length > 1 ? `Queued ${idx + 1}/${queuedList.length}` : 'Queued'}</span>
+                        <span class="ag-queued-text" title="${esc((q.text || '(image attached)') + attachNote)}">${esc((q.text || '(image attached)') + attachNote)}</span>
+                        <button type="button" class="hk-button small primary" data-act="send-now" data-queue-id="${esc(q.id)}">Send now</button>
+                        <button type="button" class="hk-button small quiet" data-act="take-back" data-queue-id="${esc(q.id)}">Edit</button>
+                        <button type="button" class="hk-button small quiet" data-act="remove-queued" data-queue-id="${esc(q.id)}" title="Remove queued message">Remove</button>
+                    </div>
+                `;
+            }).join('')}
         </div>
     ` : '';
 
     const circ = 2 * Math.PI * 6;
     const dashOffset = circ * (1 - contextRatio);
+    const placeholder = canSend
+        ? (session.state === 'working' ? 'Queue a message for this turn (/ commands, @ files)…' : 'Message session (/ commands, @ files)…')
+        : (session.state === 'stopped-limit' ? 'Session stopped at account limit — switch accounts or wait for reset.' : 'Session is read-only in its current state.');
 
     return `
         <footer class="ag-composer-wrap">
             <div class="ag-composer-inner">
                 ${queuedHtml}
                 <div data-suggest-host>${buildSuggestHtml(draft, session, cli, acc)}</div>
-                <div class="ag-composer ${takesCommands ? '' : 'disabled'}">
+                <div class="ag-composer ${canSend ? '' : 'disabled'}">
                     ${attached.length ? `
                         <div class="ag-attachments">
                             ${attached.map((a, idx) => `
@@ -2435,8 +2579,8 @@ function renderComposer({
                         class="ag-composer-input"
                         data-composer-input
                         rows="1"
-                        placeholder="${takesCommands ? (session.state === 'working' ? 'Queue a message for this turn (/ commands, @ files)…' : 'Message session (/ commands, @ files)…') : 'Session is read-only in its current state.'}"
-                        ${takesCommands ? '' : 'disabled'}
+                        placeholder="${esc(placeholder)}"
+                        ${canSend ? '' : 'disabled'}
                     >${esc(draft)}</textarea>
                     <div class="ag-composer-foot">
                         <div class="ag-composer-selectors">
@@ -2444,18 +2588,18 @@ function renderComposer({
                                 type="button"
                                 class="ag-quiet-select ag-model-select ${session.modelChangedByCli ? 'warn' : ''}"
                                 data-menu="${esc(idModelPop)}"
-                                ${takesCommands ? '' : 'disabled'}
+                                ${canSend ? '' : 'disabled'}
                                 title="${session.modelChangedByCli ? esc(session.modelChangeNote) : (efforts.length ? 'Model & reasoning effort' : 'Model')}"
                             >
                                 <span>${esc(modelShortName(state, session))}</span>
                                 ${resolvedEffort ? `<span class="ag-model-sep" aria-hidden="true">·</span> <span class="ag-model-effort">${esc(effortLabel(resolvedEffort))}</span>` : ''}
                                 ${iconSvg('opens-here')}
                             </button>
-                            <button type="button" class="ag-quiet-select" data-menu="${esc(idModeMenu)}" ${takesCommands ? '' : 'disabled'} title="Permission mode">
+                            <button type="button" class="ag-quiet-select" data-menu="${esc(idModeMenu)}" ${canSend ? '' : 'disabled'} title="Permission mode">
                                 <span>${esc(permissionModeLabel(session.permissionMode))}</span>
                                 ${iconSvg('opens-here')}
                             </button>
-                            <button type="button" class="ag-micro-btn" data-act="attach-image" ${takesCommands ? '' : 'disabled'} title="Attach image">
+                            <button type="button" class="ag-micro-btn" data-act="attach-image" ${canSend ? '' : 'disabled'} title="Attach image">
                                 ${iconSvg('view-cards')}
                             </button>
                         </div>
@@ -2474,7 +2618,7 @@ function renderComposer({
                                     Stop
                                 </button>
                             ` : ''}
-                            <button type="button" class="hk-button small primary" data-act="send-message" ${takesCommands ? '' : 'disabled'}>
+                            <button type="button" class="hk-button small primary" data-act="send-message" ${canSend ? '' : 'disabled'}>
                                 ${session.state === 'working' ? 'Queue' : 'Send'}
                             </button>
                         </div>
@@ -2487,7 +2631,7 @@ function renderComposer({
 
 // --- Scroll, Jump Rail & Event Wiring ------------------------------------------------------------
 
-function wireJumpRailAndScroll(host, paneId, sessionId) {
+function wireJumpRailAndScroll(host, paneId, sessionId, signal) {
     const streamEl = host.querySelector('[data-stream]');
     const latestBtn = host.querySelector('[data-jump-latest]');
     const rail = host.querySelector('[data-jump-rail]');
@@ -2499,20 +2643,27 @@ function wireJumpRailAndScroll(host, paneId, sessionId) {
 
     const shellEl = host.querySelector('.ag-session-shell');
     const syncScrollbarGutter = () => {
-        if (!shellEl) return;
+        if (!shellEl || !streamEl.isConnected) return;
         const sbw = Math.max(0, streamEl.offsetWidth - streamEl.clientWidth);
         shellEl.style.setProperty('--ag-sb-w', `${sbw}px`);
     };
     syncScrollbarGutter();
     const sbRo = new ResizeObserver(syncScrollbarGutter);
     sbRo.observe(streamEl);
-    activeSessionCleanups.add(() => sbRo.disconnect());
 
     const dotBtns = rail ? [...rail.querySelectorAll('[data-jump-msg]')] : [];
     const userEls = dotBtns.map(b => streamEl.querySelector(`[data-user-msg-id="${CSS.escape(b.dataset.jumpMsg)}"]`));
 
     let pinnedUntil = 0;
     let rafId = 0;
+
+    signal?.addEventListener('abort', () => {
+        sbRo.disconnect();
+        if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+        }
+    }, { once: true });
 
     const setActive = idx => {
         for (let i = 0; i < dotBtns.length; i++) {
@@ -2525,8 +2676,9 @@ function wireJumpRailAndScroll(host, paneId, sessionId) {
 
     const syncScroll = () => {
         rafId = 0;
+        if (!streamEl.isConnected) return;
         const distFromBottom = streamEl.scrollHeight - (streamEl.scrollTop + streamEl.clientHeight);
-        const atBottom = distFromBottom <= 48;
+        const atBottom = distFromBottom <= AT_BOTTOM_THRESHOLD;
         scrollStateByPane.set(paneId, { sessionId, atBottom, scrollTop: streamEl.scrollTop });
         latestBtn?.classList.toggle('is-shown', !atBottom && streamEl.scrollHeight > streamEl.clientHeight + 80);
 
@@ -2550,10 +2702,10 @@ function wireJumpRailAndScroll(host, paneId, sessionId) {
     streamEl.addEventListener('scroll', () => {
         if (!rafId) rafId = requestAnimationFrame(syncScroll);
     }, { passive: true });
-    requestAnimationFrame(syncScroll);
+    rafId = requestAnimationFrame(syncScroll);
 
     latestBtn?.addEventListener('click', () => {
-        streamEl.scrollTo({ top: streamEl.scrollHeight, behavior: 'smooth' });
+        streamEl.scrollTo({ top: streamEl.scrollHeight, behavior: scrollBehavior() });
     });
 
     if (!rail || !wrapEl || dotBtns.length < 2) return;
@@ -2584,7 +2736,7 @@ function wireJumpRailAndScroll(host, paneId, sessionId) {
             pinnedUntil = performance.now() + 450;
             setActive(i);
             const targetTop = streamEl.scrollTop + (target.getBoundingClientRect().top - streamEl.getBoundingClientRect().top) - 18;
-            streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+            streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: scrollBehavior() });
             target.classList.remove('is-jump-target');
             void target.offsetWidth;
             target.classList.add('is-jump-target');
@@ -2852,7 +3004,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     const findBar = host.querySelector('[data-find-bar]');
     const findInput = host.querySelector('[data-find-input]');
 
-    wireJumpRailAndScroll(host, paneId, session.id);
+    wireJumpRailAndScroll(host, paneId, session.id, signal);
     wireInspectorResizer(host, paneId, store);
     wireInspectorCardReorder(host, paneId, store);
 
@@ -2951,24 +3103,61 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         if (modelPop) close(modelPop, 'pick');
     };
 
+    const maybeRunSwitchAtNextStop = () => {
+        const stNow = store.get();
+        const cur = stNow.sessions.find(x => x.id === session.id);
+        if (!cur?.switchAtNextStop) return false;
+        if (!['idle', 'waiting', 'stopped-limit'].includes(cur.state)) return false;
+        if ((cur.backgroundTasks?.length ?? 0) > 0 || (cur.queuedMessages?.length ?? 0) > 0) return false;
+        const targetAcc = stNow.accounts.find(a => a.id === cur.switchAtNextStop.toAccountId);
+        if (targetAcc && targetAcc.state !== 'refused' && targetAcc.state !== 'signed-out') {
+            actions.switchSession(cur.id, targetAcc.id, cur.state === 'stopped-limit', { reason: 'Switched at next stop' });
+            return true;
+        }
+        store.update(s => {
+            const t = s.sessions.find(x => x.id === session.id);
+            if (t) t.switchAtNextStop = null;
+        });
+        say(`Queued switch to ${targetAcc?.name ?? 'account'} dropped — account is unavailable`);
+        return false;
+    };
+
     const doInterrupt = () => {
         closeAllPops();
+        let returnedCount = 0;
         store.update(s => {
             const target = s.sessions.find(x => x.id === session.id);
             if (!target) return;
-            target.state = 'idle';
-            for (const it of target.items) if (it.streaming) it.streaming = false;
-            if (target.queuedMessage) {
-                composerDrafts.set(target.id, target.queuedMessage.text);
-                target.queuedMessage = null;
+            for (const it of target.items) {
+                if (it.streaming) it.streaming = false;
+                if (it.kind === 'tool' && it.status === 'running') {
+                    it.status = 'interrupted';
+                    it.duration = 'interrupted';
+                }
             }
+            if (target.queuedMessages?.length) {
+                returnedCount = target.queuedMessages.length;
+                returnQueuedToComposer(target.id, target.queuedMessages);
+                target.queuedMessages = [];
+            }
+            recomputeWaitingState(target, 'idle');
+            target.updatedAt = Date.now();
         });
-        say('Turn interrupted; queued message returned to box');
+        const switched = maybeRunSwitchAtNextStop();
+        if (!switched) {
+            say(returnedCount > 0
+                ? `Turn interrupted; queued ${returnedCount === 1 ? 'message' : 'messages'} returned to box`
+                : 'Turn interrupted');
+        }
     };
 
     const doOpenCli = () => {
-        if (session.backgroundTasks?.length > 0) {
-            say('Stop running background work before handing over to the real CLI');
+        const cur = store.get().sessions.find(x => x.id === session.id) ?? session;
+        if (cur.state === 'working' || (cur.backgroundTasks?.length ?? 0) > 0) {
+            say('Stop active work before handing over to the real CLI');
+            return;
+        }
+        if (['in-terminal', 'stopped-restart'].includes(cur.state) || (cur.state === 'ended' && !cur.failedResume)) {
             return;
         }
         closeAllPops();
@@ -2977,10 +3166,18 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             if (!target) return;
             target.state = 'in-terminal';
             target.terminalStillRunning = true;
-            if (target.queuedMessage) {
-                composerDrafts.set(target.id, target.queuedMessage.text);
-                target.queuedMessage = null;
+            target.failedResume = null;
+            target.countdownId = null;
+            target.continueAtReset = null;
+            target.switchAtNextStop = null;
+            target.limitReason = null;
+            target.waitingKind = null;
+            target.remindAtReset = false;
+            if (target.queuedMessages?.length) {
+                returnQueuedToComposer(target.id, target.queuedMessages);
+                target.queuedMessages = [];
             }
+            pruneEmptyCountdowns(s);
         });
         say('Handed session over to your default terminal');
     };
@@ -3043,9 +3240,9 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 }
                 if (streamEl) {
                     const targetTop = streamEl.scrollTop + (el.getBoundingClientRect().top - streamEl.getBoundingClientRect().top) - 20;
-                    streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+                    streamEl.scrollTo({ top: Math.max(0, targetTop), behavior: scrollBehavior() });
                 } else {
-                    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
                 }
                 void el.offsetWidth;
                 el.classList.add('is-jump-target');
@@ -3222,6 +3419,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             if (act === 'interrupt') { doInterrupt(); return; }
             if (act === 'switch-account') { closeAllPops(); actions.openSwitchDialogStub(session); return; }
             if (act === 'open-cli') { doOpenCli(); return; }
+            if (act === 'refresh-limits') { actions.refreshLimits(); return; }
             if (act === 'resume-here' || act === 'resume-ended') { doResumeHere(); return; }
             if (act === 'attach-image') {
                 const list = attachmentsOf(session.id);
@@ -3232,27 +3430,81 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             }
             if (act === 'send-message') { sendComposer(); return; }
             if (act === 'send-now') {
+                const queueId = actBtn.dataset.queueId;
+                let sent = false;
                 store.update(s => {
                     const target = s.sessions.find(x => x.id === session.id);
-                    if (!target?.queuedMessage) return;
-                    const text = target.queuedMessage.text;
+                    if (!target?.queuedMessages?.length) return;
+                    const qi = queueId ? target.queuedMessages.findIndex(q => q.id === queueId) : 0;
+                    if (qi < 0) return;
+                    const [picked] = target.queuedMessages.splice(qi, 1);
                     const targetCli = s.clis[target.cli];
-                    target.queuedMessage = null;
-                    for (const it of target.items) if (it.streaming) it.streaming = false;
-                    target.items.push({ id: `u-${Date.now()}`, kind: 'user', time: Date.now(), text, rewindable: Boolean(targetCli?.supportsRewind) });
-                    target.updatedAt = Date.now();
-                    target.activeStepStartedAt = Date.now();
+                    for (const it of target.items) {
+                        if (it.streaming) it.streaming = false;
+                        if (it.kind === 'tool' && it.status === 'running') {
+                            it.status = 'interrupted';
+                            it.duration = 'interrupted';
+                        }
+                    }
+                    const nowTs = Date.now();
+                    target.items.push({
+                        id: `u-${nowTs}`,
+                        kind: 'user',
+                        time: nowTs,
+                        text: picked.text || '(image attached)',
+                        files: picked.files?.length ? [...picked.files] : undefined,
+                        images: picked.images?.length ? [...picked.images] : undefined,
+                        rewindable: Boolean(targetCli?.supportsRewind),
+                    });
+                    target.state = 'working';
+                    target.activeStepStartedAt = nowTs;
+                    target.activeStepLabel = 'Thinking';
+                    target.updatedAt = nowTs;
+                    sent = true;
                 });
-                say('Interrupted current turn and sent queued message');
+                if (sent) say('Interrupted current turn and sent queued message');
                 return;
             }
             if (act === 'take-back') {
-                const text = session.queuedMessage?.text ?? '';
-                composerDrafts.set(session.id, text);
+                const queueId = actBtn.dataset.queueId;
+                let took = false;
                 store.update(s => {
                     const target = s.sessions.find(x => x.id === session.id);
-                    if (target) target.queuedMessage = null;
+                    if (!target?.queuedMessages?.length) return;
+                    const qi = queueId ? target.queuedMessages.findIndex(q => q.id === queueId) : 0;
+                    if (qi < 0) return;
+                    const [picked] = target.queuedMessages.splice(qi, 1);
+                    returnDraftToComposer(session.id, picked.text ?? '', picked.files ?? [], picked.images ?? []);
+                    took = true;
                 });
+                if (took) {
+                    const doc = host.ownerDocument;
+                    requestAnimationFrame(() => {
+                        const ta = doc.querySelector(`[data-pane-root="${CSS.escape(paneId)}"] [data-composer-input]`);
+                        if (ta && !ta.disabled) {
+                            ta.focus();
+                            ta.setSelectionRange(ta.value.length, ta.value.length);
+                        }
+                    });
+                    maybeRunSwitchAtNextStop();
+                }
+                return;
+            }
+            if (act === 'remove-queued') {
+                const queueId = actBtn.dataset.queueId;
+                let removed = false;
+                store.update(s => {
+                    const target = s.sessions.find(x => x.id === session.id);
+                    if (!target?.queuedMessages?.length) return;
+                    const qi = queueId ? target.queuedMessages.findIndex(q => q.id === queueId) : 0;
+                    if (qi < 0) return;
+                    target.queuedMessages.splice(qi, 1);
+                    removed = true;
+                });
+                if (removed) {
+                    say('Removed queued message');
+                    maybeRunSwitchAtNextStop();
+                }
                 return;
             }
         }
@@ -3261,17 +3513,20 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         if (noticeBtn) {
             const act = noticeBtn.dataset.action;
             const state = store.get();
-            const other = state.accounts.filter(a => a.cli === session.cli && a.id !== session.accountId);
-            const firstReady = other.find(a => a.state === 'ready') ?? other.find(a => a.state === 'on-credits');
-            const firstNonCredit = other.find(a => a.state === 'ready');
-            if (act === 'switch-and-continue' && firstReady) actions.switchSession(session.id, firstReady.id, true);
-            else if (act === 'switch-only' && firstReady) actions.switchSession(session.id, firstReady.id, false);
+            const firstReady = orderAccountsForSwitch(state, session.cli, session.accountId, { allowCredits: true }).eligible[0] ?? null;
+            const firstNonCredit = orderAccountsForSwitch(state, session.cli, session.accountId, { allowCredits: false }).eligible[0] ?? null;
+            const explicitTargetId = noticeBtn.dataset.targetAccount || null;
+            if (act === 'switch-and-continue') {
+                const targetId = explicitTargetId ?? firstReady?.id;
+                if (targetId) actions.switchSession(session.id, targetId, true);
+            } else if (act === 'switch-only' && firstReady) actions.switchSession(session.id, firstReady.id, false);
             else if (act === 'switch-off-credits' && firstNonCredit) actions.switchSession(session.id, firstNonCredit.id, false);
             else if (act === 'switch-all' && firstReady) actions.switchAll(session.accountId, firstReady.id);
             else if (act === 'cancel-countdown') {
                 store.update(s => {
                     const target = s.sessions.find(x => x.id === session.id);
                     if (target) target.countdownId = null;
+                    pruneEmptyCountdowns(s);
                 });
                 say('Automatic switch cancelled for this session');
             } else if (act === 'queue-continue-reset') {
@@ -3361,62 +3616,66 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
 
         const permBtn = e.target.closest('[data-perm-id]');
         if (permBtn) {
+            if (permBtn.disabled) return;
             const id = permBtn.dataset.permId;
             const act = permBtn.dataset.permAct;
+            let applied = false;
             store.update(s => {
                 const target = s.sessions.find(x => x.id === session.id);
-                if (!target) return;
+                if (!target || !canSendSession(target)) return;
                 const item = target.items.find(x => x.id === id);
-                if (item) item.resolved = act;
-                target.state = act === 'denied' ? 'idle' : 'working';
-                if (target.state === 'working') {
-                    target.activeStepStartedAt = Date.now();
-                    target.activeStepLabel = 'Running approved command';
-                }
-                target.waitingKind = null;
+                if (!item || item.resolved) return;
+                item.resolved = act;
+                recomputeWaitingState(target, act === 'denied' ? 'idle' : 'working', 'Running approved command');
                 target.updatedAt = Date.now();
+                applied = true;
             });
-            say(`Permission ${act}`);
+            if (applied) {
+                say(`Permission ${act}`);
+                maybeRunSwitchAtNextStop();
+            }
             return;
         }
 
         const qBtn = e.target.closest('[data-question-id]');
         if (qBtn) {
+            if (qBtn.disabled) return;
             const id = qBtn.dataset.questionId;
             const label = qBtn.dataset.answerLabel;
+            let applied = false;
             store.update(s => {
                 const target = s.sessions.find(x => x.id === session.id);
-                if (!target) return;
+                if (!target || !canSendSession(target)) return;
                 const item = target.items.find(x => x.id === id);
-                if (item) item.answered = label;
-                target.state = 'working';
-                target.activeStepStartedAt = Date.now();
-                target.activeStepLabel = 'Applying your answer';
-                target.waitingKind = null;
+                if (!item || item.answered) return;
+                item.answered = label;
+                recomputeWaitingState(target, 'working', 'Applying your answer');
                 target.updatedAt = Date.now();
+                applied = true;
             });
-            say(`Sent answer: ${label}`);
+            if (applied) say(`Sent answer: ${label}`);
             return;
         }
 
         const qOwnBtn = e.target.closest('[data-question-own]');
         if (qOwnBtn) {
+            if (qOwnBtn.disabled) return;
             const id = qOwnBtn.dataset.questionOwn;
             const input = host.querySelector(`[data-own-input="${CSS.escape(id)}"]`);
             const text = input?.value.trim();
             if (!text) return;
+            let applied = false;
             store.update(s => {
                 const target = s.sessions.find(x => x.id === session.id);
-                if (!target) return;
+                if (!target || !canSendSession(target)) return;
                 const item = target.items.find(x => x.id === id);
-                if (item) item.answered = text;
-                target.state = 'working';
-                target.activeStepStartedAt = Date.now();
-                target.activeStepLabel = 'Applying your answer';
-                target.waitingKind = null;
+                if (!item || item.answered) return;
+                item.answered = text;
+                recomputeWaitingState(target, 'working', 'Applying your answer');
                 target.updatedAt = Date.now();
+                applied = true;
             });
-            say('Sent custom answer');
+            if (applied) say('Sent custom answer');
             return;
         }
 
@@ -3428,6 +3687,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
                 if (target) target.backgroundTasks = target.backgroundTasks.filter(t => t.id !== bgId);
             });
             say('Stopped background task');
+            maybeRunSwitchAtNextStop();
             return;
         }
 
@@ -3507,6 +3767,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             if (target.exemptFromAutomations) {
                 target.countdownId = null;
                 if (target.continueAtReset?.automatic) target.continueAtReset = null;
+                pruneEmptyCountdowns(s);
             }
         });
         say(allow ? 'Automations allowed for this session' : 'Session exempted from automations');
@@ -3877,6 +4138,9 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     });
 
     const sendComposer = () => {
+        const stCheck = store.get();
+        const sessCheck = stCheck.sessions.find(x => x.id === session.id);
+        if (!canSendSession(sessCheck)) return;
         const text = (composerDrafts.get(session.id) ?? '').trim();
         const files = attachmentsOf(session.id).filter(a => a.kind === 'file').map(a => a.label);
         const images = attachmentsOf(session.id).filter(a => a.kind === 'image').map(a => a.label);
@@ -3885,9 +4149,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         // Refuse slash commands not reported by this account's CLI offer (§6.3).
         if (text.startsWith('/')) {
             const cmdToken = text.split(/\s/)[0].toLowerCase();
-            const stNow = store.get();
-            const curSess = stNow.sessions.find(x => x.id === session.id) ?? session;
-            const curAcc = stNow.accounts.find(a => a.id === curSess.accountId);
+            const curAcc = stCheck.accounts.find(a => a.id === sessCheck.accountId);
             const known = (curAcc?.offer.commands ?? []).some(c => c.name.toLowerCase() === cmdToken);
             if (!known) {
                 say(`${cmdToken} is not available in structured mode — use Open in real CLI`);
@@ -3901,11 +4163,18 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         let wasWorking = false;
         store.update(s => {
             const target = s.sessions.find(x => x.id === session.id);
-            if (!target) return;
+            if (!target || !canSendSession(target)) return;
             const targetCli = s.clis[target.cli];
             wasWorking = target.state === 'working';
             if (wasWorking) {
-                target.queuedMessage = { id: `q-${Date.now()}`, text, queuedAt: Date.now() };
+                if (!Array.isArray(target.queuedMessages)) target.queuedMessages = [];
+                target.queuedMessages.push({
+                    id: `q-${Date.now()}-${target.queuedMessages.length}`,
+                    text,
+                    files: [...files],
+                    images: [...images],
+                    queuedAt: Date.now(),
+                });
             } else {
                 target.items.push({
                     id: `u-${Date.now()}`,
@@ -3975,7 +4244,9 @@ export function tickLiveCountdowns(root, store) {
 
     for (const el of root.querySelectorAll('[data-live-reset]')) {
         const ts = Number(el.dataset.liveReset);
-        if (ts) el.textContent = `Resets in ${fmtRemaining(ts, now)}`;
+        if (!ts) continue;
+        const prefix = el.dataset.liveResetPrefix ?? 'Resets in ';
+        el.textContent = `${prefix}${fmtRemaining(ts, now)}`;
     }
     for (const el of root.querySelectorAll('[data-live-elapsed]')) {
         const ts = Number(el.dataset.liveElapsed);

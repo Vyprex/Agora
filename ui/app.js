@@ -11,11 +11,11 @@ import { chosenPreset, motionStore, paint, paletteOf, setMotion, themeStore } fr
 import { placeOfStep, settle, startPlaces, stepTo } from './house-kit/places.js';
 import { say, topLayer } from './house-kit/layers.js';
 import { createStore, isPrototype } from './data.js';
-import { esc, isLiveSession, normalizeTranscript, TRANSCRIPT_PRESETS } from './format.js';
+import { esc, isLiveSession, normalizeTranscript, pruneEmptyCountdowns, TRANSCRIPT_PRESETS } from './format.js';
 import { renderProtoBar } from './proto/bar.js';
 import { openNewSectionDialog, openNextScreenNote, openQuickJump, openQuitDialog, openShortcutsDialog, renderShell } from './shell.js';
 import { renderSessionsScreen } from './screens/sessions.js';
-import { isInspectorOpenForPane, openSessionFind, pruneFindHighlights, startSessionRename, tickLiveCountdowns, withPreservedPopover } from './session-view.js';
+import { isInspectorOpenForPane, openSessionFind, pruneFindHighlights, resetSessionViewState, returnQueuedToComposer, startSessionRename, tickLiveCountdowns, withPreservedPopover } from './session-view.js';
 import { applyLayoutPreset, clickSessionInList, countPanes, findPaneById, listOccupiedPanes, listPanes, openSessionInLayout, removeSessionFromLayout } from './workspace.js';
 
 const themes = themeStore('agora');
@@ -30,6 +30,11 @@ const appEl = document.getElementById('app');
 const protoHost = document.getElementById('proto-bar-host');
 const popoutWindows = new Map();
 let lastInteractedPaneId = null;
+
+store.onReset?.(() => {
+    resetSessionViewState();
+    lastInteractedPaneId = null;
+});
 
 const LAYOUT_LABELS = {
     '1': 'Single pane',
@@ -339,7 +344,7 @@ const actions = {
             copy.state = 'idle';
             copy.waitingKind = null;
             copy.countdownId = null;
-            copy.queuedMessage = null;
+            copy.queuedMessages = [];
             copy.switchAtNextStop = null;
             copy.continueAtReset = null;
             copy.failedResume = null;
@@ -371,7 +376,7 @@ const actions = {
             sess.state = 'ended';
             sess.waitingKind = null;
             sess.countdownId = null;
-            sess.queuedMessage = null;
+            sess.queuedMessages = [];
             sess.switchAtNextStop = null;
             sess.continueAtReset = null;
             sess.failedResume = null;
@@ -379,6 +384,7 @@ const actions = {
             sess.backgroundTasks = [];
             sess.unread = false;
             sess.updatedAt = Date.now();
+            pruneEmptyCountdowns(s);
             s.ui.poppedOutIds = s.ui.poppedOutIds.filter(id => id !== sessionId);
             s.ui.layout = removeSessionFromLayout(s.ui.layout, sessionId);
             const panes = listPanes(s.ui.layout);
@@ -499,14 +505,22 @@ const actions = {
         if (automatic && (targetAcc.state === 'on-credits' || !targetAcc.offer.models.some(m => m.id === prevSess.model))) {
             return;
         }
+        let sentQueuedInstead = false;
+        let returnedQueued = [];
         store.update(s => {
             const sess = s.sessions.find(x => x.id === sessionId);
             const toAcc = s.accounts.find(a => a.id === toAccountId);
             if (!sess || !toAcc) return;
             const fromAcc = s.accounts.find(a => a.id === sess.accountId);
+            const targetCli = s.clis[sess.cli];
             const now = Date.now();
             const wasLimit = sess.state === 'stopped-limit';
             const reasonKey = wasLimit ? 'limit' : 'owner';
+
+            // Cancel pending permission requests on switch (§7.2 step 1); questions remain shown.
+            for (const it of sess.items ?? []) {
+                if (it.kind === 'permission' && !it.resolved) it.resolved = 'cancelled';
+            }
 
             // Model fallback when the target account's offer lacks the session's model (§7.2).
             let fallbackNote = null;
@@ -540,12 +554,31 @@ const actions = {
                 automatic,
             });
             sess.accountId = toAccountId;
-            sess.state = sendContinue ? 'working' : 'idle';
-            if (sendContinue) {
-                sess.activeStepStartedAt = now;
-                sess.activeStepLabel = `Continuing on ${toAcc.name}`;
+
+            const queued = Array.isArray(sess.queuedMessages) ? sess.queuedMessages : [];
+            let firstQueued = null;
+            if (wasLimit && sendContinue && queued.length > 0) {
+                firstQueued = queued.shift();
+                sentQueuedInstead = true;
+            } else if (queued.length > 0) {
+                returnedQueued = [...queued];
+                sess.queuedMessages = [];
             }
-            sess.waitingKind = null;
+
+            const hasPendingQuestion = (sess.items ?? []).some(it => it.kind === 'question' && !it.answered);
+            if (sendContinue) {
+                sess.state = 'working';
+                sess.activeStepStartedAt = now;
+                sess.activeStepLabel = firstQueued ? 'Thinking' : `Continuing on ${toAcc.name}`;
+                sess.waitingKind = null;
+            } else if (hasPendingQuestion) {
+                sess.state = 'waiting';
+                sess.waitingKind = 'question';
+            } else {
+                sess.state = 'idle';
+                sess.waitingKind = null;
+            }
+
             sess.countdownId = null;
             sess.continueAtReset = null;
             sess.switchAtNextStop = null;
@@ -570,8 +603,30 @@ const actions = {
                 reason: reasonText,
                 automatic,
             });
+            if (firstQueued) {
+                sess.items.push({
+                    id: `u-${now + 1}`,
+                    kind: 'user',
+                    time: now + 1,
+                    text: firstQueued.text || '(image attached)',
+                    files: firstQueued.files?.length ? [...firstQueued.files] : undefined,
+                    images: firstQueued.images?.length ? [...firstQueued.images] : undefined,
+                    rewindable: Boolean(targetCli?.supportsRewind),
+                });
+            }
+            pruneEmptyCountdowns(s);
         });
-        notify(sendContinue ? `Switched to ${targetAcc.name} and sent Continue` : `Switched to ${targetAcc.name}`);
+        if (returnedQueued.length > 0) {
+            returnQueuedToComposer(sessionId, returnedQueued);
+            store.update(() => {});
+        }
+        notify(
+            sentQueuedInstead
+                ? `Switched to ${targetAcc.name} and sent queued message`
+                : returnedQueued.length > 0
+                    ? `Switched to ${targetAcc.name}; queued ${returnedQueued.length === 1 ? 'message' : 'messages'} returned to box`
+                    : (sendContinue ? `Switched to ${targetAcc.name} and sent Continue` : `Switched to ${targetAcc.name}`)
+        );
     },
     switchAll(fromAccountId, toAccountId, opts = {}) {
         const notify = opts.say ?? say;
@@ -581,6 +636,7 @@ const actions = {
         if (!targetAcc || targetAcc.state === 'refused' || targetAcc.state === 'signed-out') return;
         if (automatic && targetAcc.state === 'on-credits') return;
         let moved = 0;
+        let skipped = 0;
         store.update(s => {
             const now = Date.now();
             for (const cd of s.countdowns) {
@@ -596,11 +652,18 @@ const actions = {
 
             for (const sess of s.sessions) {
                 if (sess.state !== 'stopped-limit' || sess.accountId !== fromAccountId) continue;
-                if (sess.backgroundTasks?.length > 0 || sess.queuedMessage) continue;
+                if (sess.backgroundTasks?.length > 0 || sess.queuedMessages?.length > 0) {
+                    skipped++;
+                    continue;
+                }
                 if (automatic) {
-                    if (sess.exemptFromAutomations) continue;
+                    if (sess.exemptFromAutomations) { skipped++; continue; }
                     if (countdownId && sess.countdownId !== countdownId) continue;
-                    if (targetModels.length && !targetModels.some(m => m.id === sess.model)) continue;
+                    if (targetModels.length && !targetModels.some(m => m.id === sess.model)) { skipped++; continue; }
+                }
+
+                for (const it of sess.items ?? []) {
+                    if (it.kind === 'permission' && !it.resolved) it.resolved = 'cancelled';
                 }
 
                 let fallbackNote = null;
@@ -634,6 +697,7 @@ const actions = {
                 sess.state = 'working';
                 sess.activeStepStartedAt = now;
                 sess.activeStepLabel = `Continuing on ${toAcc.name}`;
+                sess.waitingKind = null;
                 sess.countdownId = null;
                 sess.continueAtReset = null;
                 sess.switchAtNextStop = null;
@@ -652,13 +716,17 @@ const actions = {
                 });
                 moved++;
             }
+            pruneEmptyCountdowns(s);
         });
         if (moved > 0) {
+            const skipNote = skipped > 0 ? ` (${skipped} skipped)` : '';
             notify(
                 automatic
-                    ? `Automatically switched ${moved} stopped ${moved === 1 ? 'session' : 'sessions'} to ${targetAcc.name} and continued`
-                    : `Switched ${moved} stopped ${moved === 1 ? 'session' : 'sessions'} to ${targetAcc.name} and continued`
+                    ? `Automatically switched ${moved} stopped ${moved === 1 ? 'session' : 'sessions'} to ${targetAcc.name} and continued${skipNote}`
+                    : `Switched ${moved} stopped ${moved === 1 ? 'session' : 'sessions'} to ${targetAcc.name} and continued${skipNote}`
             );
+        } else if (skipped > 0 && !automatic) {
+            notify(`No sessions switched (${skipped} skipped — stop background work or clear queued messages first)`);
         }
     },
     refreshLimits() {
@@ -794,7 +862,7 @@ function renderSettingsScreen(mainEl, store, actions) {
             const flag = cb.dataset.globalTranscriptFlag;
             const checked = cb.checked;
             store.update(s => {
-                s.ui.transcript = { ...normalizeTranscript(s), [flag]: checked };
+                s.ui.transcript = { ...normalizeTranscript(s), preset: 'custom', [flag]: checked };
             });
         });
     }

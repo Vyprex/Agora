@@ -308,7 +308,7 @@ function initialState() {
             cacheShare: 0.87,
             exemptFromAutomations: false,
             lacksAfterSwitch: ['Skill /audit-sql', 'Linear MCP connector'],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: null,
@@ -586,7 +586,7 @@ function initialState() {
             cacheShare: 0.81,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: null,
@@ -661,11 +661,15 @@ function initialState() {
             cacheShare: 0.91,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: {
-                id: 'q-1',
-                text: 'Also measure peak RSS on the 50 MB synthetic transcript fixture before committing.',
-                queuedAt: now - 18 * 1000,
-            },
+            queuedMessages: [
+                {
+                    id: 'q-1',
+                    text: 'Also measure peak RSS on the 50 MB synthetic transcript fixture before committing.',
+                    files: [],
+                    images: [],
+                    queuedAt: now - 18 * 1000,
+                },
+            ],
             switchAtNextStop: {
                 toAccountId: 'acc-claude-work',
                 note: 'Waiting for current turn, background work and queued message',
@@ -737,7 +741,7 @@ function initialState() {
             cacheShare: 0.84,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: 'cd-claude-work',
@@ -786,7 +790,7 @@ function initialState() {
             cacheShare: 0.79,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: 'cd-claude-work',
@@ -835,11 +839,11 @@ function initialState() {
             cacheShare: 0.75,
             exemptFromAutomations: true,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: null,
-            limitReason: '5-hour limit reached on Work (exempt from automations — waiting on you)',
+            limitReason: '5-hour limit reached on Work',
             updatedAt: now - 2 * MIN,
             backgroundTasks: [],
             filesInFolder: ['CHANGELOG.md', 'MIGRATION.md'],
@@ -884,7 +888,7 @@ function initialState() {
             cacheShare: 0.72,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: {
                 accountId: 'acc-agy-backup',
@@ -945,7 +949,7 @@ function initialState() {
             cacheShare: 0.88,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: null,
@@ -1002,7 +1006,7 @@ function initialState() {
             cacheShare: 0.77,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: null,
@@ -1051,7 +1055,7 @@ function initialState() {
             cacheShare: 0.69,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: null,
@@ -1102,7 +1106,7 @@ function initialState() {
             cacheShare: 0.92,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: null,
@@ -1181,7 +1185,7 @@ function initialState() {
             cacheShare: 0.74,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: null,
@@ -1230,7 +1234,7 @@ function initialState() {
             cacheShare: 0.61,
             exemptFromAutomations: false,
             lacksAfterSwitch: [],
-            queuedMessage: null,
+            queuedMessages: [],
             switchAtNextStop: null,
             continueAtReset: null,
             countdownId: null,
@@ -1285,6 +1289,7 @@ function initialState() {
     // Populate shared defaults across every session (unread markers and attached folders).
     for (const s of sessions) {
         if (!Array.isArray(s.attachedFolders)) s.attachedFolders = [];
+        if (!Array.isArray(s.queuedMessages)) s.queuedMessages = [];
         if (typeof s.pinned !== 'boolean') s.pinned = false;
         if (typeof s.unread !== 'boolean') s.unread = s.id === 's-long-path' || s.id === 's-cli-terminal';
         if (s.sectionId === undefined) s.sectionId = null;
@@ -1351,12 +1356,18 @@ function initialState() {
 export function createProtoStore() {
     let state = initialState();
     const listeners = new Set();
+    const resetListeners = new Set();
     const emit = () => { for (const fn of listeners) fn(state); };
 
     return {
         get: () => state,
         subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+        onReset(fn) { resetListeners.add(fn); return () => resetListeners.delete(fn); },
         update(mutator) { mutator(state); emit(); },
-        reset() { state = initialState(); emit(); },
+        reset() {
+            state = initialState();
+            for (const fn of resetListeners) fn();
+            emit();
+        },
     };
 }

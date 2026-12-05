@@ -93,8 +93,10 @@ export const TRANSCRIPT_PRESETS = {
 export function normalizeTranscript(source) {
     const cfg = source?.ui?.transcript ?? source?.transcript ?? source;
     if (cfg && typeof cfg === 'object' && ('preset' in cfg || 'showThinking' in cfg)) {
-        const preset = TRANSCRIPT_PRESETS[cfg.preset] ? cfg.preset : 'balanced';
-        const base = TRANSCRIPT_PRESETS[preset];
+        const preset = cfg.preset === 'custom'
+            ? 'custom'
+            : (TRANSCRIPT_PRESETS[cfg.preset] ? cfg.preset : 'balanced');
+        const base = TRANSCRIPT_PRESETS[preset] ?? TRANSCRIPT_PRESETS.balanced;
         return {
             preset,
             showThinking: cfg.showThinking ?? base.showThinking,
@@ -104,6 +106,59 @@ export function normalizeTranscript(source) {
         };
     }
     return { preset: 'balanced', ...TRANSCRIPT_PRESETS.balanced };
+}
+
+/** Orders candidate switch accounts for `cliId` using the CLI's configured accountOrder (§7.2). */
+export function orderAccountsForSwitch(state, cliId, excludeAccountId = null, { allowCredits = true, requiredModel = null } = {}) {
+    const cli = state.clis?.[cliId];
+    const order = cli?.accountOrder ?? 'most-room';
+    const others = (state.accounts ?? []).filter(a => a.cli === cliId && a.id !== excludeAccountId);
+
+    const eligible = [];
+    const ineligible = [];
+    for (const acc of others) {
+        const usableState = acc.state === 'ready' || (allowCredits && acc.state === 'on-credits');
+        const hasModel = !requiredModel || (acc.offer?.models ?? []).some(m => m.id === requiredModel);
+        if (usableState && hasModel) eligible.push(acc);
+        else ineligible.push(acc);
+    }
+
+    const primaryRoom = acc => {
+        if (acc.state === 'on-credits') return -1;
+        const w = acc.limits?.[0];
+        return w ? (1 - (w.used ?? 0)) : 1;
+    };
+    const weeklyReset = acc => {
+        const w = acc.limits?.find(l => l.id === '7d' || String(l.id).startsWith('7d-'));
+        return w?.resetsAt ?? Number.POSITIVE_INFINITY;
+    };
+
+    if (order === 'most-room') {
+        eligible.sort((a, b) => primaryRoom(b) - primaryRoom(a));
+    } else if (order === 'weekly-reset') {
+        eligible.sort((a, b) => {
+            if ((a.state === 'on-credits') !== (b.state === 'on-credits')) {
+                return a.state === 'on-credits' ? 1 : -1;
+            }
+            return weeklyReset(a) - weeklyReset(b);
+        });
+    } else if (order === 'my-order' && Array.isArray(cli?.accountRank)) {
+        const rank = new Map(cli.accountRank.map((id, i) => [id, i]));
+        eligible.sort((a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999));
+    }
+
+    return { eligible, ineligible };
+}
+
+/** Deactivates any countdown whose non-exempt limit-stopped sessions have all moved or cancelled. */
+export function pruneEmptyCountdowns(state) {
+    for (const cd of state.countdowns ?? []) {
+        if (!cd.active) continue;
+        const stillWaiting = (state.sessions ?? []).some(
+            s => s.state === 'stopped-limit' && s.countdownId === cd.id && !s.exemptFromAutomations
+        );
+        if (!stillWaiting) cd.active = false;
+    }
 }
 
 /** Computes live session figures, changed files, and context window breakdown from session data. */

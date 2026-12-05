@@ -2084,6 +2084,13 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
     gap: 8px;
 }
 
+.ag-pop-head-end {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
 .ag-pop-title {
     font-size: var(--type-body);
     font-weight: var(--weight-strong);
@@ -4214,6 +4221,12 @@ body.ag-dragging-session:not(.ag-dragging-canvas-mode) .ag-empty-slot-box {
     position: relative;
     max-width: 740px;
     margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ag-queued-stack {
     display: flex;
     flex-direction: column;
     gap: 6px;

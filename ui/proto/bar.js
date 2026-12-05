@@ -95,6 +95,20 @@ function applyScenario(store, scenario) {
                 }
             });
             for (const cd of s.countdowns) cd.active = false;
+            for (const sess of s.sessions) {
+                if (sess.continueAtReset) {
+                    const earliest = s.accounts
+                        .filter(a => a.cli === sess.cli && a.refusedUntil)
+                        .sort((a, b) => a.refusedUntil - b.refusedUntil)[0];
+                    if (earliest) {
+                        sess.continueAtReset = {
+                            ...sess.continueAtReset,
+                            accountId: earliest.id,
+                            resetsAt: earliest.refusedUntil,
+                        };
+                    }
+                }
+            }
             const target = s.sessions.find(x => x.id === 's-sync-engine');
             if (target) {
                 target.countdownId = null;
