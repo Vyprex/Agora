@@ -16,10 +16,12 @@ what to do next; § Done is finished history and is not read. Update § Now befo
 the context is cleared or a Round ends.
 
 When the session opens with what the start-of-session check found on this device
-(`.claude/hooks/session-start.sh`), say it first. A branch behind its remote is brought
-up to date with `git pull --ff-only` when nothing is uncommitted, and the owner is asked
-otherwise; an auto memory file is sorted into its home (rule 15) and then deleted; what
-never left another device is the owner's to bring over.
+(`.claude/hooks/session-start.sh`), say it first. The check brings a branch behind its
+remote up to date itself when nothing is uncommitted and it has no commit of its own, and
+says so (an `AGENTS.md` it changed is read again); one it names as behind is brought up with
+`git pull --ff-only` once nothing is uncommitted, and the owner is asked otherwise; an auto
+memory file is sorted into its home (rule 15) and then deleted; what never left another
+device is the owner's to bring over.
 
 Then this file, then `PROJECT_MANIFEST.md` — its section headings, not the whole file
 (rule 1) — before writing any code. Before touching the build or anything that runs the
@@ -109,8 +111,9 @@ to start.
     feature working, a decision made, before a long build — so a cleared context or crash
     loses at most the last step. Commit work before undoing it (temporary logs or probes
     too) so the undo is a commit and the work stays recoverable. Every path § Now names
-    must exist in git or the project folder; every recorded reading names the script or
-    command that took it, kept in git or the project folder. **Handover:** every call
+    must be in git or made again from a commit in the project folder, never one in temp or
+    elsewhere on one device: the next session may open on another. Every recorded reading
+    names the script or command that took it, kept in git. **Handover:** every call
     rereads the whole context, so hand over once grown about 50k at a return to the owner
     when the next step is a new subject (another step, § Next item, Round, or unopened
     files), and from about 150k — at the next natural stopping point, even mid-turn —
