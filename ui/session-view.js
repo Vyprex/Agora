@@ -3034,7 +3034,7 @@ function buildSuggestHtml(draft, session, cli, acc, activeIdx = 0, caretPos = dr
         return `
             <div class="ag-composer-suggest" role="listbox" aria-label="Slash commands and skills">
                 ${matches.length ? matches.map((c, idx) => `
-                    <button type="button" class="ag-suggest-row ${idx === clamped ? 'is-active' : ''}" role="option" aria-selected="${idx === clamped}" data-suggest-idx="${idx}" data-pick-command="${esc(c.name)}" data-takes-args="${c.takesArgs ? 'true' : 'false'}">
+                    <button type="button" class="ag-suggest-row ${idx === clamped ? 'is-active' : ''}" role="option" aria-selected="${idx === clamped}" data-suggest-idx="${idx}" data-pick-command="${esc(c.name)}">
                         <span class="ag-mono">${esc(c.name)}</span>
                         <span class="hk-note">${esc(c.desc)}</span>
                     </button>
@@ -4923,8 +4923,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const ctx = getSuggestContext(cur, caretPos);
 
         if (cmd) {
-            const takesArgs = row.dataset.takesArgs === 'true';
-            const shouldSend = Boolean(send && !takesArgs && !cur.slice(ctx?.end ?? caretPos).trim());
+            const shouldSend = Boolean(send && !cur.slice(ctx?.end ?? caretPos).trim());
             const insert = shouldSend ? cmd : `${cmd} `;
             const end = ctx?.kind === 'command' ? ctx.end : cur.length;
             const next = insert + cur.slice(end).replace(/^\s*/, '');

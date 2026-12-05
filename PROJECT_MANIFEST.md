@@ -277,8 +277,9 @@ app alone leaves the prototype behind for good.
   zero-DOM-mutation Find via CSS Custom Highlights (`CSS.highlights` + `::highlight(...)`, preserving
   spaces in non-empty queries), right-edge user-message jump rail, popover-preserving re-render
   wrapper (`withPreservedPopover`), and compact 1-row auto-growing composer (`36–160 px`) with
-  floating caret-aware slash/`@` autocomplete (`↑`/`↓`, `Tab` autocomplete, `Enter` inserting
-  `@` files and arg-taking commands without sending and extracting `@` references into `files`),
+  floating caret-aware slash/`@` autocomplete (`↑`/`↓`, `Tab` autocomplete only, `Enter` accepting
+  and sending slash commands while inserting `@` files without sending, and extracting `@`
+  references into `files`),
   clipboard image paste with thumbnails, IME composition guards across text inputs, keyboard-focused
   pane targeting and `Escape` dismissal with `inert`/focus return for narrow slide-over Inspectors,
   a merged Model & Effort stay-open popover (compact model list with right-aligned accent checkmark
