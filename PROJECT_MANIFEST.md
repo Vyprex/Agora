@@ -84,8 +84,9 @@ limits measured then), the shared GitHub repository with part 8.
 - `package.json`, `package-lock.json`, `playwright.config.mjs`, `tests/` — the Playwright UI suite
   and runner over the prototype (drives installed Chrome with no bundled browser download):
   - `tests/run.mjs` — unified test command: boots an ephemeral `serve.mjs 0` on loopback, runs
-    house-style `tokens.mjs` and `align.mjs` unchanged (failing if either compares 0 items), then
-    runs the Playwright suite against that server and stops it cleanly.
+    house-style `tokens.mjs` and `align.mjs` unchanged (requiring a `<n> tokens compared` /
+    `<n> pairs compared` line with `n > 0`), then runs the Playwright suite against that server
+    and stops it cleanly.
   - `tests/helpers.mjs` — shared page-error collector, animation-frame wait helper, human-paced
     typing helper, and workspace navigation helpers.
   - `tests/screen1-state.spec.js`, `tests/screen1-content.spec.js`, `tests/screen1-layout.spec.js`

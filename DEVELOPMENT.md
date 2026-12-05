@@ -199,10 +199,11 @@ data. A screenshot is read
 into the session only where no number can say it, cropped to what is checked: each picture stays
 in the context for the rest of the session, and a check that measures says it in one line.
 
-Part 1 also settles how Playwright reaches the pages where Tauri draws them: served to Chrome,
-or through WebView2's debugging port. That port is opened only in a development build, on
-loopback, never in the installed manager (manifest *Architecture rules*, nothing listens beyond
-the PC).
+Part 1 drives the served prototype through the installed desktop Chrome (`node tests/run.mjs`).
+Reaching WebView2 where Tauri renders the pages (`chromium.connectOverCDP` to a loopback port) is
+tried on part 2's first Tauri window: the debugging port is compiled only in debug builds
+(`#[cfg(debug_assertions)]`), bound strictly to `127.0.0.1`, and absent from release builds
+(manifest *Architecture rules*, nothing listens beyond the PC).
 
 ## Never
 
@@ -229,9 +230,9 @@ the PC).
   PowerShell 5.1, or invoke scripts directly with `node` (`node tests/run.mjs`,
   `node node_modules/playwright/cli.js test`).
 - **`house-style/checks/align.mjs` fixed 1 s load wait can read `0 pairs compared` on a cold
-  start and still exit 0:** `tests/run.mjs` watches for `0 pairs compared` (and `0 tokens
-  compared` from `tokens.mjs`), retries `align.mjs` once on a cold load, and fails if a check
-  still compared 0 items.
+  start and still exit 0:** `tests/run.mjs` requires `<n> tokens compared` from `tokens.mjs` and
+  `<n> pairs compared` from `align.mjs` with `n > 0` (retrying `align.mjs` once on a cold load),
+  and exits 1 if the count line is missing or `n` is 0.
 
 ## Publishing to GitHub
 

@@ -75,6 +75,11 @@ function runStep(label, args, { env = {}, capture = false } = {}) {
   });
 }
 
+function parseComparedCount(output, unit) {
+  const match = output.match(new RegExp(`\\b(\\d+)\\s+${unit} compared\\b`));
+  return match ? Number(match[1]) : null;
+}
+
 const extraPwArgs = process.argv.slice(2);
 const server = await startServer();
 let exitCode = 0;
@@ -89,17 +94,32 @@ try {
   }
 
   const tokensRes = await runStep('house-style tokens.mjs', [tokensScript, pageUrl, kitCss], { capture: true });
-  if (tokensRes.code !== 0 || /\b0 tokens compared\b/.test(tokensRes.output)) {
-    if (tokensRes.code === 0) console.error('tokens.mjs compared 0 tokens (page did not finish loading).');
+  const tokensCount = parseComparedCount(tokensRes.output, 'tokens');
+  if (tokensRes.code !== 0 || tokensCount === null || tokensCount <= 0) {
+    if (tokensRes.code === 0) {
+      console.error(
+        tokensCount === null
+          ? 'tokens.mjs did not print a "<n> tokens compared" count line.'
+          : `tokens.mjs compared ${tokensCount} tokens (expected > 0).`
+      );
+    }
     exitCode = tokensRes.code || 1;
   }
 
   let alignRes = await runStep('house-style align.mjs', [alignScript, pageUrl], { capture: true });
-  if (alignRes.code === 0 && /\b0 pairs compared\b/.test(alignRes.output)) {
+  let alignCount = parseComparedCount(alignRes.output, 'pairs');
+  if (alignRes.code === 0 && (alignCount === null || alignCount <= 0)) {
     alignRes = await runStep('house-style align.mjs (retry after cold load)', [alignScript, pageUrl], { capture: true });
+    alignCount = parseComparedCount(alignRes.output, 'pairs');
   }
-  if (alignRes.code !== 0 || /\b0 pairs compared\b/.test(alignRes.output)) {
-    if (alignRes.code === 0) console.error('align.mjs compared 0 pairs (page did not finish loading).');
+  if (alignRes.code !== 0 || alignCount === null || alignCount <= 0) {
+    if (alignRes.code === 0) {
+      console.error(
+        alignCount === null
+          ? 'align.mjs did not print a "<n> pairs compared" count line.'
+          : `align.mjs compared ${alignCount} pairs (expected > 0).`
+      );
+    }
     if (exitCode === 0) exitCode = alignRes.code || 1;
   }
 

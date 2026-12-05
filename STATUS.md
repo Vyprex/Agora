@@ -2,24 +2,17 @@
 
 ## Now
 
-**Round:** Part 1 — Screen 1 Playwright UI suite (after Commit 3; awaiting WebView2 choice & Screen 1 sign-off).
+**Round:** Part 1 — Screen 1 hardening pass & Playwright suite (Chrome confirmed; awaiting Screen 1 sign-off).
 **Build:** none yet (part 2); `node tests/run.mjs` green (`tokens.mjs` 60/60, `align.mjs` 367/367, Playwright 16/16 passed, 0 failed, 0 browser errors).
-**Done this session:** Installed `@playwright/test` `1.65.2` (system Chrome, no bundled download); added committed suite (`playwright.config.mjs`, `tests/run.mjs`, `tests/helpers.mjs`, `tests/screen1-{state,content,layout}.spec.js`) covering Commits 1–3 + slash `Enter`/`Tab`; proved 3 planted faults fail and pass once removed; updated manifest, `DEVELOPMENT.md`, and `AGENTS.md`.
-**In flight:** None (clean working tree; WebView2 CDP proposal waits on owner).
+**Done this session:** Installed `@playwright/test` `1.65.2` (system Chrome, no bundled download); added committed Playwright suite (`ff3e8fd`), confirmed by Claude in `house-style` on fresh clone (`npm ci`: `node tests/run.mjs` exit `0` — 60 tokens, 367 pairs, 16 passed; 3/3 planted faults caught by the named tests). Agreed Step 4: defer WebView2 CDP probe to Part 2's first Tauri window (`#[cfg(debug_assertions)]`, `127.0.0.1` only, absent from release builds). Fixed `tests/run.mjs` to require `<n> tokens compared` / `<n> pairs compared` with `n > 0` (proven with silent exit-0 stand-in → exit `1`, removed → exit `0`).
+**In flight:** None (clean working tree; ready for `/clear` handover).
 **Left on disk:** Detached prototype tray server at `http://localhost:4173/index.html` (`house-style/tools/tray.ps1`).
-**Exact next step:** Wait for owner's Step 4 WebView2 decision and Screen 1 sign-off; Claude in `house-style` can rerun on the recorded suite commit.
+**Exact next step:** Wait for the owner's Screen 1 sign-off in the browser (`http://localhost:4173/index.html`), then record Screen 1 in `§ Done`, remove *Screen 1 hardening pass (agreed)* from `§ Next`, and ask which screen or Round to start next.
 **Not yet confirmed by the owner:**
-1. Screen 1 hardening pass + committed Playwright suite & final Screen 1 sign-off (`http://localhost:4173/index.html`).
-2. Step 4 WebView2 CDP reach plan (defer live probe to Part 2 Tauri skeleton vs Part 1 throwaway host / `msedge` proxy).
-**Waiting on the owner:** Step 4 WebView2 choice and Screen 1 sign-off.
-**Part 1 in `agy` — Playwright rerun record (provisional until Claude in `house-style` reruns):**
-- **Suite commit:** `ff3e8fd` (`ff3e8fda8f92aebadaf625bc553430d0da01a9fb`, parent `e4398fa`); **versions:** Node `v24.20.0`, Playwright `1.65.2`, Chrome `158.0.8127.108`.
-- **Commands (clean):** `npm.cmd install --save-dev --save-exact @playwright/test` → exit `0` (3 pkgs, no browser download); `node tests/run.mjs` → exit `0` (`tokens.mjs` 60/60, `align.mjs` 367/367, Playwright 16 passed / 0 failed); `node node_modules/playwright/cli.js test` → exit `0` (16 passed / 0 failed).
-- **Planted faults (each via `node tests/run.mjs`, exit `1`, 1 failed / 15 passed, then removed):**
-  1. Omitted subagent `Stop` (`ui/session-view.js:2744`) → `tests/screen1-content.spec.js:10` (`running subagent cards show live elapsed timer and Stop marks them stopped`).
-  2. Disabled Find hidden-match auto-expand (`ui/session-view.js:754`) → `tests/screen1-content.spec.js:199` (`Find matches across elements, expands collapsed hidden matches, resets on switch and restores focus`).
-  3. Set `.ag-composer-suggest` `position: static` (`ui/agora.css:4501`) → `tests/screen1-layout.spec.js:11` (`2x2 narrow panes keep zero horizontal overflow, floating suggest, stream floor and hidden jump rail`).
-**Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header, Top bar drawer toggle (`After nav`), blue drop-insertion lines, visible Inspector `↑/↓` card buttons, per-session transcript controls in Title menu, side-by-side in-pane diff review tab, auto-splitting on plain drawer click, deferring Screen 1 audit fixes to Parts 2/4.
+1. Screen 1 hardening pass (Commits 1–3 + slash-command `Enter`/`Tab`) and final Screen 1 sign-off (`http://localhost:4173/index.html`).
+**Waiting on the owner:** `/clear` then `"go"`, or Screen 1 browser feedback / sign-off.
+**Playwright Chrome reach:** confirmed on `ff3e8fd` (Node `v24.20.0`, Playwright `1.65.2`, Chrome `158.0.8127.108`; rerun in `house-style` matched 60 tokens, 367 pairs, 16 passed, 3/3 faults caught). WebView2 CDP reach is deferred to Part 2's first Tauri window and will be recorded the same way for Claude to rerun.
+**Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header, Top bar drawer toggle (`After nav`), blue drop-insertion lines, visible Inspector `↑/↓` card buttons, per-session transcript controls in Title menu, side-by-side in-pane diff review tab, auto-splitting on plain drawer click, deferring Screen 1 audit fixes to Parts 2/4, throwaway Part 1 WebView2 host / `tauri-driver` WebDriver.
 **Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav`, `2×2 grid`, `/4` cap, no pane focus, Find in header & accounts-only tray settled):
 
 2. **Near-limit mark**: whether & when marked (Claude `allowed_warning`; `agy` fraction). (part 5)
@@ -115,12 +108,13 @@ countdown is the nearest and is looked at before a limit figure is drawn.
   asked for, not built here.
 - Before the limit figure is drawn: Novara's rate-limit strip (`novara/web/app.js`, `countDown`;
   its manifest's *Pinned SSE job progress strip*).
-- The UI suite is Playwright, and it becomes the test command. The part first tries whether
-  Playwright reaches the pages both served to Chrome and through WebView2's debugging port,
-  where Tauri renders them; how is settled in the part. In `agy` this result is provisional
-  until Claude reruns it (§ Now).
+- The UI suite is Playwright, and it becomes the test command (`node tests/run.mjs`). Chrome reach
+  is confirmed (`ff3e8fd`); WebView2 reach (`connectOverCDP` to a `127.0.0.1` debugging port
+  compiled only in debug builds and absent from release builds) is tried on part 2's first Tauri
+  window and recorded the same way (commit, commands, exit codes, versions, counts, a planted
+  fault) for Claude in `house-style` to rerun.
 - The invariant *nothing listens beyond the PC* holds: a WebView2 debugging port only in a
-  development build, on loopback, never in the installed manager.
+  development build, on loopback (`127.0.0.1`), never in the installed manager.
 
 #### Screen 1 hardening pass (agreed)
 
