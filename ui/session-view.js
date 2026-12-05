@@ -34,8 +34,8 @@ const diffFoldOverrides = new Map(); // diffId -> boolean
 const groupFoldOverrides = new Map(); // groupId -> boolean
 const questionDrafts = new Map(); // `${sessionId}:${itemId}` -> string
 const questionMultiDrafts = new Map(); // `${sessionId}:${itemId}` -> Set<string>
-const composerDrafts = new Map();
-const composerAttachments = new Map();
+let composerDrafts = new Map();
+let composerAttachments = new Map();
 const findStates = new Map(); // paneId -> { open, query, activeIndex, sessionId, returnFocusEl, autoExpandedQuery }
 const findRangesByPane = new Map(); // paneId -> { doc, streamInner, allRanges, currentRange }
 const paneContextById = new Map(); // paneId -> { sessionId, store }
@@ -43,6 +43,33 @@ const scrollStateByPane = new Map(); // paneId -> { sessionId, atBottom, scrollT
 const pendingInspectorFocusByPane = new Map(); // paneId -> cardId
 const hostAbortControllers = new WeakMap();
 const activeSessionCleanups = new Set();
+
+/** Exposes composer draft/attachment maps so pop-out windows share live edits with the opener. */
+export function getSharedComposerState() {
+    return { composerDrafts, composerAttachments };
+}
+
+/** Binds this window's composer state to the opener's shared maps. */
+export function setSharedComposerState(shared) {
+    if (shared?.composerDrafts) composerDrafts = shared.composerDrafts;
+    if (shared?.composerAttachments) composerAttachments = shared.composerAttachments;
+}
+
+/** Syncs inert on .ag-session-main when a narrow pane's slide-over Inspector covers it. */
+export function syncSlideOverInspectorInert(shell) {
+    if (!shell) return;
+    const main = shell.querySelector('.ag-session-main');
+    if (!main) return;
+    const isOpen = shell.classList.contains('inspector-open');
+    const isNarrow = shell.clientWidth > 0 && shell.clientWidth < 760;
+    main.inert = isOpen && isNarrow;
+}
+
+function makeProtoImageThumb(label) {
+    const short = String(label || 'IMG').slice(0, 10).replace(/[<>&'"]/g, '');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36"><rect width="36" height="36" rx="5" fill="#2b3344"/><path d="M5 27l8-9 6 6 4-4 8 7z" fill="#5e79a8"/><circle cx="24" cy="12" r="3" fill="#9fc0f7"/><text x="18" y="34" text-anchor="middle" font-size="6" fill="#cdd9ee">${short}</text></svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
 
 const AT_BOTTOM_THRESHOLD = 48;
 const scrollBehavior = () => (isReducedMotion() ? 'auto' : 'smooth');
@@ -799,6 +826,7 @@ export function openSessionFind(rootEl, paneId) {
     }
     st.open = true;
     bar.classList.remove('is-hidden');
+    bar.inert = false;
     host.querySelector('[data-act="find-in-session"]')?.classList.add('ag-icon-lit');
     applyFindHighlights(host, paneId, { scrollToCurrent: true, allowAutoExpand: true });
     const input = bar.querySelector('[data-find-input]');
@@ -1560,7 +1588,7 @@ export function renderSessionView(host, session, store, actions, opts = {}) {
                     ${bgHtml}
 
                     <div class="ag-stream-wrap">
-                        <div class="ag-find-bar ${findSt.open ? '' : 'is-hidden'}" data-find-bar="${esc(paneId)}" role="search" aria-label="Find in session">
+                        <div class="ag-find-bar ${findSt.open ? '' : 'is-hidden'}" data-find-bar="${esc(paneId)}" role="search" aria-label="Find in session" ${findSt.open ? '' : 'inert'}>
                             ${iconSvg('search')}
                             <input type="search" class="ag-find-input" data-find-input placeholder="Find in session…" value="${esc(findSt.query)}">
                             <span class="ag-find-count hk-figures" data-find-count></span>
@@ -2963,46 +2991,78 @@ function renderSingleWorkItem(item, transcript, canSend = true, sessionId = '', 
 
 // --- Composer ------------------------------------------------------------------------------------
 
-function buildSuggestHtml(draft, session, cli, acc, activeIdx = 0) {
+function getSuggestContext(draft, caretPos = draft.length) {
+    const pos = Math.max(0, Math.min(typeof caretPos === 'number' ? caretPos : draft.length, draft.length));
+    const before = draft.slice(0, pos);
+    const after = draft.slice(pos);
+
+    const leadWs = before.match(/^(\s*)/)[1].length;
+    const trimmedBefore = before.slice(leadWs);
+    if (trimmedBefore.startsWith('/')) {
+        if (/^\/[^\s]*$/.test(trimmedBefore) && (after === '' || /^\s/.test(after))) {
+            return { kind: 'command', token: trimmedBefore.toLowerCase(), start: leadWs, end: pos };
+        }
+        const fullTrimmed = draft.trimStart();
+        const cmdToken = fullTrimmed.split(/\s/)[0].toLowerCase();
+        return { kind: 'command-check', token: cmdToken };
+    }
+
+    const atMatch = /(^|\s)(@([^\s]*))$/.exec(before);
+    if (atMatch) {
+        const start = before.length - atMatch[2].length;
+        const tailLen = (/^[^\s]*/.exec(after)?.[0].length ?? 0);
+        return { kind: 'file', query: atMatch[3], start, end: pos + tailLen };
+    }
+
+    const fullTrimmed = draft.trimStart();
+    if (fullTrimmed.startsWith('/')) {
+        const cmdToken = fullTrimmed.split(/\s/)[0].toLowerCase();
+        return { kind: 'command-check', token: cmdToken };
+    }
+    return null;
+}
+
+function buildSuggestHtml(draft, session, cli, acc, activeIdx = 0, caretPos = draft.length) {
     const commands = acc?.offer.commands ?? [];
     const files = session.filesInFolder ?? [];
-    if (draft.startsWith('/')) {
-        const typingCmd = /^\/[^\s]*$/.test(draft);
-        const cmdToken = draft.split(/\s/)[0].toLowerCase();
-        if (typingCmd) {
-            const matches = commands.filter(c => c.name.toLowerCase().startsWith(cmdToken));
-            const clamped = matches.length ? ((activeIdx % matches.length) + matches.length) % matches.length : 0;
-            return `
-                <div class="ag-composer-suggest" role="listbox" aria-label="Slash commands and skills">
-                    ${matches.length ? matches.map((c, idx) => `
-                        <button type="button" class="ag-suggest-row ${idx === clamped ? 'is-active' : ''}" role="option" aria-selected="${idx === clamped}" data-suggest-idx="${idx}" data-pick-command="${esc(c.name)}">
-                            <span class="ag-mono">${esc(c.name)}</span>
-                            <span class="hk-note">${esc(c.desc)}</span>
-                        </button>
-                    `).join('') : `
-                        <div class="ag-suggest-warn">
-                            ${iconSvg('fault')}
-                            <span><strong>${esc(cmdToken)}</strong> is not available in structured mode. Use <strong>Open in real CLI</strong> from the session menu.</span>
-                        </div>
-                    `}
-                </div>
-            `;
-        }
-        const known = commands.some(c => c.name.toLowerCase() === cmdToken);
+    const ctx = getSuggestContext(draft, caretPos);
+    if (!ctx) return '';
+
+    if (ctx.kind === 'command') {
+        const matches = commands.filter(c => c.name.toLowerCase().startsWith(ctx.token));
+        const clamped = matches.length ? ((activeIdx % matches.length) + matches.length) % matches.length : 0;
+        return `
+            <div class="ag-composer-suggest" role="listbox" aria-label="Slash commands and skills">
+                ${matches.length ? matches.map((c, idx) => `
+                    <button type="button" class="ag-suggest-row ${idx === clamped ? 'is-active' : ''}" role="option" aria-selected="${idx === clamped}" data-suggest-idx="${idx}" data-pick-command="${esc(c.name)}" data-takes-args="${c.takesArgs ? 'true' : 'false'}">
+                        <span class="ag-mono">${esc(c.name)}</span>
+                        <span class="hk-note">${esc(c.desc)}</span>
+                    </button>
+                `).join('') : `
+                    <div class="ag-suggest-warn">
+                        ${iconSvg('fault')}
+                        <span><strong>${esc(ctx.token)}</strong> is not available in structured mode. Use <strong>Open in real CLI</strong> from the session menu.</span>
+                    </div>
+                `}
+            </div>
+        `;
+    }
+    if (ctx.kind === 'command-check') {
+        const known = commands.some(c => c.name.toLowerCase() === ctx.token);
         if (!known) {
             return `
                 <div class="ag-composer-suggest" role="alert">
                     <div class="ag-suggest-warn">
                         ${iconSvg('fault')}
-                        <span><strong>${esc(cmdToken)}</strong> is not available in structured mode. Use <strong>Open in real CLI</strong> from the session menu.</span>
+                        <span><strong>${esc(ctx.token)}</strong> is not available in structured mode. Use <strong>Open in real CLI</strong> from the session menu.</span>
                     </div>
                 </div>
             `;
         }
+        return '';
     }
-    const atMatch = /(?:^|\s)@([^\s]*)$/.exec(draft);
-    if (atMatch) {
-        const matches = files.filter(f => f.toLowerCase().includes(atMatch[1].toLowerCase()));
+    if (ctx.kind === 'file') {
+        const matches = files.filter(f => f.toLowerCase().includes(ctx.query.toLowerCase()));
         const clamped = matches.length ? ((activeIdx % matches.length) + matches.length) % matches.length : 0;
         return `
             <div class="ag-composer-suggest" role="listbox" aria-label="Files in folder">
@@ -3011,7 +3071,7 @@ function buildSuggestHtml(draft, session, cli, acc, activeIdx = 0) {
                         <span class="ag-mono">@${esc(f)}</span>
                         <span class="hk-note">${esc(session.repoLabel)}</span>
                     </button>
-                `).join('') : `<div class="ag-suggest-warn"><span>No file matching "${esc(atMatch[1])}".</span></div>`}
+                `).join('') : `<div class="ag-suggest-warn"><span>No file matching "${esc(ctx.query)}".</span></div>`}
             </div>
         `;
     }
@@ -3116,6 +3176,8 @@ function renderComposer({
         ? (session.state === 'working' ? 'Queue a message for this turn (/ commands, @ files)…' : 'Message session (/ commands, @ files)…')
         : (session.state === 'stopped-limit' ? 'Session stopped at account limit — switch accounts or wait for reset.' : 'Session is read-only in its current state.');
 
+    const hasContent = Boolean(draft.trim() || attached.length);
+
     return `
         <footer class="ag-composer-wrap">
             <div class="ag-composer-inner">
@@ -3126,7 +3188,10 @@ function renderComposer({
                         <div class="ag-attachments">
                             ${attached.map((a, idx) => `
                                 <span class="ag-attach-chip">
-                                    ${iconSvg(a.kind === 'image' ? 'view-cards' : 'content')}
+                                    ${a.kind === 'image' && a.thumb
+                                        ? `<img class="ag-attach-thumb" src="${esc(a.thumb)}" alt="">`
+                                        : iconSvg(a.kind === 'image' ? 'view-cards' : 'content')
+                                    }
                                     <span>${esc(a.label)}</span>
                                     <button type="button" class="ag-attach-remove" data-remove-attach="${idx}" aria-label="Remove ${esc(a.label)}">${iconSvg('close')}</button>
                                 </span>
@@ -3176,7 +3241,7 @@ function renderComposer({
                                     Stop
                                 </button>
                             ` : ''}
-                            <button type="button" class="hk-button small primary" data-act="send-message" ${canSend ? '' : 'disabled'}>
+                            <button type="button" class="hk-button small primary" data-act="send-message" ${canSend && hasContent ? '' : 'disabled'}>
                                 ${session.state === 'working' ? 'Queue' : 'Send'}
                             </button>
                         </div>
@@ -3204,10 +3269,12 @@ function wireJumpRailAndScroll(host, paneId, sessionId, signal) {
         if (!shellEl || !streamEl.isConnected) return;
         const sbw = Math.max(0, streamEl.offsetWidth - streamEl.clientWidth);
         shellEl.style.setProperty('--ag-sb-w', `${sbw}px`);
+        syncSlideOverInspectorInert(shellEl);
     };
     syncScrollbarGutter();
     const sbRo = new ResizeObserver(syncScrollbarGutter);
     sbRo.observe(streamEl);
+    if (shellEl) sbRo.observe(shellEl);
 
     const dotBtns = rail ? [...rail.querySelectorAll('[data-jump-msg]')] : [];
     const userEls = dotBtns.map(b => streamEl.querySelector(`[data-user-msg-id="${CSS.escape(b.dataset.jumpMsg)}"]`));
@@ -3591,7 +3658,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         });
 
         let finished = false;
-        const finish = save => {
+        const finish = (save, restoreFocus = false) => {
             if (finished) return;
             finished = true;
             wrap.classList.remove('is-renaming');
@@ -3603,12 +3670,19 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             } else {
                 store.update(() => {});
             }
+            if (restoreFocus) {
+                const doc = host.ownerDocument;
+                requestAnimationFrame(() => {
+                    doc.querySelector(`[data-pane-title-btn="${CSS.escape(paneId)}"]`)?.focus({ preventScroll: true });
+                });
+            }
         };
         input.addEventListener('keydown', e => {
-            if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-            else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+            if (e.isComposing || e.keyCode === 229) return;
+            if (e.key === 'Enter') { e.preventDefault(); finish(true, true); }
+            else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false, true); }
         });
-        input.addEventListener('blur', () => finish(true));
+        input.addEventListener('blur', () => finish(true, false));
     };
 
     host.querySelector(`[data-pane-title-btn="${CSS.escape(paneId)}"]`)?.addEventListener('click', e => {
@@ -3621,7 +3695,10 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         st.open = false;
         st.autoExpandedQuery = '';
         st.scrollPending = false;
-        findBar?.classList.add('is-hidden');
+        if (findBar) {
+            findBar.classList.add('is-hidden');
+            findBar.inert = true;
+        }
         host.querySelector('[data-act="find-in-session"]')?.classList.remove('ag-icon-lit');
         clearPaneFindHighlights(paneId, host.ownerDocument);
         const target = st.returnFocusEl;
@@ -3668,7 +3745,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         applyFindHighlights(host, paneId, { scrollToCurrent: true, allowAutoExpand: true });
     });
     findInput?.addEventListener('keydown', e => {
-        if (e.isComposing) return;
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter') {
             e.preventDefault();
             stepFind(e.shiftKey ? -1 : 1);
@@ -3683,7 +3760,11 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     host.querySelector('[data-find-next]')?.addEventListener('click', () => stepFind(1));
     host.querySelector('[data-find-close]')?.addEventListener('click', closeFind);
 
-    host.querySelector('.ag-session-shell')?.addEventListener('pointerdown', () => {
+    const sessionShellEl = host.querySelector('.ag-session-shell');
+    sessionShellEl?.addEventListener('pointerdown', () => {
+        onInteract?.();
+    });
+    sessionShellEl?.addEventListener('focusin', () => {
         onInteract?.();
     });
 
@@ -4060,7 +4141,8 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             if (act === 'resume-here' || act === 'resume-ended') { doResumeHere(); return; }
             if (act === 'attach-image') {
                 const list = attachmentsOf(session.id);
-                list.push({ kind: 'image', label: `screenshot-${list.length + 1}.png` });
+                const label = `screenshot-${list.length + 1}.png`;
+                list.push({ kind: 'image', label, thumb: makeProtoImageThumb(label) });
                 store.update(() => {});
                 say('Attached screenshot preview');
                 return;
@@ -4421,30 +4503,13 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
 
         const pickCmd = e.target.closest('[data-pick-command]');
         if (pickCmd) {
-            const ta = host.querySelector('[data-composer-input]');
-            const val = `${pickCmd.dataset.pickCommand} `;
-            composerDrafts.set(session.id, val);
-            if (ta) {
-                ta.value = val;
-                ta.focus();
-                autoGrowComposer();
-                refreshSuggest();
-            }
+            applySuggestRow(pickCmd, { send: false });
             return;
         }
 
         const pickFile = e.target.closest('[data-pick-file]');
         if (pickFile) {
-            const ta = host.querySelector('[data-composer-input]');
-            const cur = composerDrafts.get(session.id) ?? '';
-            const next = cur.replace(/@[^\s]*$/, `@${pickFile.dataset.pickFile} `);
-            composerDrafts.set(session.id, next);
-            if (ta) {
-                ta.value = next;
-                ta.focus();
-                autoGrowComposer();
-                refreshSuggest();
-            }
+            applySuggestRow(pickFile, { send: false });
         }
     }, { signal });
 
@@ -4466,7 +4531,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
             }
         });
         ownInput.addEventListener('keydown', e => {
-            if (e.isComposing) return;
+            if (e.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter') {
                 e.preventDefault();
                 const ownBtn = host.querySelector(`[data-question-own="${CSS.escape(qId)}"]`);
@@ -4804,6 +4869,14 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
 
     const inputEl = host.querySelector('[data-composer-input]');
     const suggestHost = host.querySelector('[data-suggest-host]');
+    const sendBtn = host.querySelector('[data-act="send-message"]');
+    const syncSendDisabled = () => {
+        if (!sendBtn) return;
+        const curSess = store.get().sessions.find(x => x.id === session.id) ?? session;
+        const val = inputEl ? inputEl.value : (composerDrafts.get(session.id) ?? '');
+        const hasAny = Boolean(val.trim() || attachmentsOf(session.id).length);
+        sendBtn.disabled = !canSendSession(curSess) || !hasAny;
+    };
     const autoGrowComposer = () => {
         if (!inputEl) return;
         inputEl.style.height = 'auto';
@@ -4812,6 +4885,7 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         inputEl.style.overflowY = inputEl.scrollHeight > 160 ? 'auto' : 'hidden';
     };
     autoGrowComposer();
+    syncSendDisabled();
 
     let suggestActiveIdx = 0;
 
@@ -4835,36 +4909,56 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         const curSess = st.sessions.find(x => x.id === session.id) ?? session;
         const curCli = st.clis[curSess.cli];
         const curAcc = st.accounts.find(a => a.id === curSess.accountId);
-        suggestHost.innerHTML = buildSuggestHtml(composerDrafts.get(session.id) ?? '', curSess, curCli, curAcc, suggestActiveIdx);
+        const curVal = inputEl ? inputEl.value : (composerDrafts.get(session.id) ?? '');
+        const caretPos = inputEl && typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : curVal.length;
+        suggestHost.innerHTML = buildSuggestHtml(curVal, curSess, curCli, curAcc, suggestActiveIdx, caretPos);
     };
 
     const applySuggestRow = (row, { send = false } = {}) => {
         if (!row) return false;
         const cmd = row.dataset.pickCommand;
         const file = row.dataset.pickFile;
+        const cur = inputEl ? inputEl.value : (composerDrafts.get(session.id) ?? '');
+        const caretPos = inputEl && typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : cur.length;
+        const ctx = getSuggestContext(cur, caretPos);
+
         if (cmd) {
-            const val = send ? cmd : `${cmd} `;
-            composerDrafts.set(session.id, val);
-            if (inputEl) {
-                inputEl.value = val;
-                inputEl.focus();
-                autoGrowComposer();
-                if (!send) refreshSuggest();
-            }
-            if (send) sendComposer();
-            return true;
-        }
-        if (file) {
-            const cur = composerDrafts.get(session.id) ?? '';
-            const next = cur.replace(/@[^\s]*$/, `@${file}${send ? '' : ' '}`);
+            const takesArgs = row.dataset.takesArgs === 'true';
+            const shouldSend = Boolean(send && !takesArgs && !cur.slice(ctx?.end ?? caretPos).trim());
+            const insert = shouldSend ? cmd : `${cmd} `;
+            const end = ctx?.kind === 'command' ? ctx.end : cur.length;
+            const next = insert + cur.slice(end).replace(/^\s*/, '');
+            const nextCaret = insert.length;
             composerDrafts.set(session.id, next);
             if (inputEl) {
                 inputEl.value = next;
                 inputEl.focus();
+                try { inputEl.setSelectionRange(nextCaret, nextCaret); } catch { /* ignore */ }
                 autoGrowComposer();
-                if (!send) refreshSuggest();
+                syncSendDisabled();
+                if (!shouldSend) refreshSuggest();
             }
-            if (send) sendComposer();
+            if (shouldSend) sendComposer();
+            return true;
+        }
+        if (file) {
+            // @ file suggestions always insert without sending so the user can keep composing.
+            const start = ctx?.kind === 'file' ? ctx.start : Math.max(0, cur.lastIndexOf('@'));
+            const end = ctx?.kind === 'file' ? ctx.end : cur.length;
+            const after = cur.slice(end);
+            const spacer = after.startsWith(' ') ? '' : ' ';
+            const insert = `@${file}${spacer}`;
+            const next = cur.slice(0, start) + insert + after;
+            const nextCaret = start + insert.length;
+            composerDrafts.set(session.id, next);
+            if (inputEl) {
+                inputEl.value = next;
+                inputEl.focus();
+                try { inputEl.setSelectionRange(nextCaret, nextCaret); } catch { /* ignore */ }
+                autoGrowComposer();
+                syncSendDisabled();
+                refreshSuggest();
+            }
             return true;
         }
         return false;
@@ -4880,14 +4974,29 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
         }
     });
 
+    const extractAtFiles = rawText => {
+        const out = [];
+        const seen = new Set();
+        for (const m of String(rawText ?? '').matchAll(/(?:^|\s)@([^\s,;:!?()[\]{}'"]+)/g)) {
+            const f = m[1].replace(/[.,]+$/, '');
+            if (f && !seen.has(f)) {
+                seen.add(f);
+                out.push(f);
+            }
+        }
+        return out;
+    };
+
     const sendComposer = () => {
         const stCheck = store.get();
         const sessCheck = stCheck.sessions.find(x => x.id === session.id);
         if (!canSendSession(sessCheck)) return;
         const text = (composerDrafts.get(session.id) ?? '').trim();
-        const files = attachmentsOf(session.id).filter(a => a.kind === 'file').map(a => a.label);
+        const attachedFiles = attachmentsOf(session.id).filter(a => a.kind === 'file').map(a => a.label);
+        const mentionedFiles = extractAtFiles(text);
+        const files = [...new Set([...attachedFiles, ...mentionedFiles])];
         const images = attachmentsOf(session.id).filter(a => a.kind === 'image').map(a => a.label);
-        if (!text && !images.length) return;
+        if (!text && !images.length && !files.length) return;
 
         // Refuse slash commands not reported by this account's CLI offer (§6.3).
         if (text.startsWith('/')) {
@@ -4940,9 +5049,62 @@ function wireSessionViewEvents(host, session, store, actions, ctx) {
     inputEl?.addEventListener('input', () => {
         composerDrafts.set(session.id, inputEl.value);
         autoGrowComposer();
+        syncSendDisabled();
         refreshSuggest();
     });
+    inputEl?.addEventListener('click', () => {
+        refreshSuggest();
+    });
+    inputEl?.addEventListener('keyup', e => {
+        if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+            refreshSuggest();
+        }
+    });
+    inputEl?.addEventListener('paste', e => {
+        const curSess = store.get().sessions.find(x => x.id === session.id);
+        if (!canSendSession(curSess)) return;
+        const dt = e.clipboardData;
+        if (!dt) return;
+        const imageFiles = [];
+        for (const item of dt.items ?? []) {
+            if (item.kind === 'file' && item.type?.startsWith('image/')) {
+                const f = item.getAsFile();
+                if (f) imageFiles.push(f);
+            }
+        }
+        if (!imageFiles.length) {
+            for (const f of dt.files ?? []) {
+                if (f.type?.startsWith('image/')) imageFiles.push(f);
+            }
+        }
+        if (!imageFiles.length) return;
+        e.preventDefault();
+        const list = attachmentsOf(session.id);
+        let pending = imageFiles.length;
+        const finishOne = (label, thumb) => {
+            list.push({ kind: 'image', label, thumb });
+            pending--;
+            if (pending === 0) {
+                store.update(() => {});
+                say(imageFiles.length === 1 ? 'Pasted image attached' : `Pasted ${imageFiles.length} images attached`);
+            }
+        };
+        imageFiles.forEach((file, idx) => {
+            const label = file.name && file.name !== 'image.png'
+                ? file.name
+                : `pasted-image-${list.length + idx + 1}.png`;
+            if (typeof FileReader !== 'undefined' && file.size > 0) {
+                const reader = new FileReader();
+                reader.onload = () => finishOne(label, typeof reader.result === 'string' ? reader.result : makeProtoImageThumb(label));
+                reader.onerror = () => finishOne(label, makeProtoImageThumb(label));
+                reader.readAsDataURL(file);
+            } else {
+                finishOne(label, makeProtoImageThumb(label));
+            }
+        });
+    });
     inputEl?.addEventListener('keydown', e => {
+        if (e.isComposing || e.keyCode === 229) return;
         const rows = suggestHost ? [...suggestHost.querySelectorAll('.ag-suggest-row')] : [];
         if (rows.length > 0) {
             if (e.key === 'ArrowDown') {

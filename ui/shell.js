@@ -185,6 +185,12 @@ function mountShell(appEl, store, actions) {
     jumpInput?.addEventListener('input', () => {
         drawQuickJumpResults(appEl, store, jumpInput.value);
     });
+    jumpInput?.addEventListener('keydown', e => {
+        if ((e.isComposing || e.keyCode === 229) && e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    });
     appEl.querySelector('#quick-jump-clear')?.addEventListener('click', () => {
         if (jumpInput) {
             jumpInput.value = '';
@@ -202,6 +208,10 @@ function mountShell(appEl, store, actions) {
     });
 
     const secForm = appEl.querySelector('#new-section-form');
+    const secInput = appEl.querySelector('#new-section-input');
+    secInput?.addEventListener('keydown', e => {
+        if ((e.isComposing || e.keyCode === 229) && e.key === 'Enter') e.preventDefault();
+    });
     secForm?.addEventListener('submit', e => {
         e.preventDefault();
         const dialog = appEl.querySelector('#new-section-dialog');

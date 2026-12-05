@@ -15,7 +15,7 @@ import { esc, isLiveSession, normalizeTranscript, pruneEmptyCountdowns, TRANSCRI
 import { renderProtoBar } from './proto/bar.js';
 import { openNewSectionDialog, openNextScreenNote, openQuickJump, openQuitDialog, openShortcutsDialog, renderShell } from './shell.js';
 import { renderSessionsScreen } from './screens/sessions.js';
-import { isInspectorOpenForPane, openSessionFind, pruneFindHighlights, resetSessionViewState, returnQueuedToComposer, startSessionRename, tickLiveCountdowns, withPreservedPopover } from './session-view.js';
+import { getSharedComposerState, isInspectorOpenForPane, openSessionFind, pruneFindHighlights, resetSessionViewState, returnQueuedToComposer, startSessionRename, syncSlideOverInspectorInert, tickLiveCountdowns, withPreservedPopover } from './session-view.js';
 import { applyLayoutPreset, clickSessionInList, countPanes, findPaneById, listOccupiedPanes, listPanes, openSessionInLayout, removeSessionFromLayout } from './workspace.js';
 
 const themes = themeStore('agora');
@@ -62,6 +62,11 @@ function isTypingTarget(el) {
 }
 
 function getTargetOccupiedPane(st) {
+    const focusedPaneId = document.activeElement?.closest?.('[data-pane-root]')?.dataset?.paneRoot;
+    if (focusedPaneId) {
+        const focused = findPaneById(st.ui.layout, focusedPaneId);
+        if (focused?.sessionId) return focused;
+    }
     const maxPane = st.ui.maximizedPaneId ? findPaneById(st.ui.layout, st.ui.maximizedPaneId) : null;
     if (maxPane?.sessionId) return maxPane;
     const lastPane = lastInteractedPaneId ? findPaneById(st.ui.layout, lastInteractedPaneId) : null;
@@ -100,6 +105,7 @@ const actions = {
             const focusWasOnExpand = document.activeElement === expandBtn;
             if (drawerWrap) drawerWrap.inert = !state.ui.drawerOpen;
             if (zone) {
+                zone.inert = state.ui.drawerOpen;
                 zone.setAttribute('aria-hidden', String(state.ui.drawerOpen));
                 if (state.ui.drawerOpen) zone.classList.remove('is-near');
             }
@@ -109,8 +115,8 @@ const actions = {
             }
             if (!state.ui.drawerOpen) {
                 zone?.classList.remove('is-near');
-                if (focusWasInDrawer && document.activeElement instanceof HTMLElement) {
-                    document.activeElement.blur();
+                if (focusWasInDrawer) {
+                    expandBtn?.focus({ preventScroll: true });
                 }
             } else if (state.ui.drawerOpen && focusWasOnExpand) {
                 collapseBtn?.focus({ preventScroll: true });
@@ -366,7 +372,8 @@ const actions = {
     },
     endSession(sessionId, ui = null) {
         const win = popoutWindows.get(sessionId);
-        if (win && !win.closed) {
+        const closedPopout = Boolean(win && !win.closed);
+        if (closedPopout) {
             try { win.close(); } catch { /* ignore */ }
         }
         popoutWindows.delete(sessionId);
@@ -392,7 +399,8 @@ const actions = {
                 s.ui.maximizedPaneId = null;
             }
         });
-        (ui?.say ?? say)('Session ended');
+        // Show confirmation in the main window when ending closed the pop-out window.
+        (closedPopout ? say : (ui?.say ?? say))('Session ended');
     },
     toggleInspector(paneId, rootEl = appEl) {
         if (!paneId) return;
@@ -408,16 +416,17 @@ const actions = {
         const shell = scope?.querySelector?.(`[data-pane-root="${CSS.escape(paneId)}"]`);
         if (shell) {
             shell.classList.toggle('inspector-open', nextOpen);
+            syncSlideOverInspectorInert(shell);
             const inspWrap = shell.querySelector('.ag-inspector-wrap');
+            const toggleBtn = shell.querySelector('.ag-pane-actions [data-act="toggle-inspector"]');
             if (inspWrap) {
                 const doc = shell.ownerDocument;
                 const focusWasInInsp = Boolean(inspWrap.contains(doc.activeElement));
                 inspWrap.inert = !nextOpen;
-                if (!nextOpen && focusWasInInsp && doc.activeElement instanceof HTMLElement) {
-                    doc.activeElement.blur();
+                if (!nextOpen && focusWasInInsp) {
+                    toggleBtn?.focus({ preventScroll: true });
                 }
             }
-            const toggleBtn = shell.querySelector('.ag-pane-actions [data-act="toggle-inspector"]');
             if (toggleBtn) {
                 toggleBtn.classList.toggle('ag-icon-lit', nextOpen);
                 toggleBtn.setAttribute('aria-pressed', String(nextOpen));
@@ -759,8 +768,11 @@ const actions = {
 window.__agoraPopoutBridge = {
     store,
     actions,
+    composerState: getSharedComposerState(),
     notifyPopoutClosed(sessionId) {
-        popoutWindows.delete(sessionId);
+        const hadWin = popoutWindows.delete(sessionId);
+        const wasPopped = store.get().ui.poppedOutIds.includes(sessionId);
+        if (!hadWin && !wasPopped) return;
         store.update(s => {
             s.ui.poppedOutIds = s.ui.poppedOutIds.filter(id => id !== sessionId);
         });
@@ -949,7 +961,21 @@ window.addEventListener('keydown', e => {
         return;
     }
 
-    if (mod || e.altKey || isTypingTarget(e.target) || topLayer()) return;
+    if (e.key === 'Escape' && !e.defaultPrevented && !topLayer()) {
+        const st = store.get();
+        if (st.ui.route === 'sessions' && st.ui.protoScenario !== 'empty') {
+            const target = getTargetOccupiedPane(st);
+            const shell = target ? appEl.querySelector(`[data-pane-root="${CSS.escape(target.id)}"]`) : null;
+            if (shell && shell.classList.contains('inspector-open') && shell.clientWidth > 0 && shell.clientWidth < 760) {
+                e.preventDefault();
+                actions.toggleInspector(target.id);
+                shell.querySelector('.ag-pane-actions [data-act="toggle-inspector"]')?.focus({ preventScroll: true });
+                return;
+            }
+        }
+    }
+
+    if (e.defaultPrevented || mod || e.altKey || isTypingTarget(e.target) || topLayer()) return;
 
     if (e.key === '?') {
         e.preventDefault();

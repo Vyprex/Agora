@@ -331,7 +331,7 @@ export function renderSessionsScreen(container, store, actions) {
                 ></div>
             </div>
 
-            <div class="ag-edge-reveal-zone ${needsCount > 0 ? 'has-attention' : ''}" id="ag-edge-reveal-zone" aria-hidden="${drawerOpen}">
+            <div class="ag-edge-reveal-zone ${needsCount > 0 ? 'has-attention' : ''}" id="ag-edge-reveal-zone" aria-hidden="${drawerOpen}" ${drawerOpen ? 'inert' : ''}>
                 <span class="ag-edge-attention-peek" aria-hidden="true"></span>
                 <button
                     type="button"
@@ -494,10 +494,9 @@ function renderDrawerRow(session, groupKey, state, accountsById, activeCountdown
             data-drag-session="${esc(session.id)}"
             data-open-session="${esc(session.id)}"
             data-row-group="${esc(groupKey)}"
-            role="button"
-            tabindex="0"
             title="${esc(session.title)} — click to show/hide, drag to tile or reorder, right-click for actions"
         >
+            <button type="button" class="ag-drawer-row-hit" data-row-hit="${esc(session.id)}" aria-label="${esc(session.title)}"></button>
             <div class="ag-drawer-row-top">
                 <span class="ag-state-dot tone-${tone}" aria-hidden="true"></span>
                 <span class="ag-drawer-row-title" data-row-title="${esc(session.id)}">${esc(session.title)}</span>
@@ -729,27 +728,29 @@ function wireDrawerEvents(container, store, actions, groups) {
     for (const row of container.querySelectorAll('[data-open-session]')) {
         const sid = row.dataset.openSession;
         const groupKey = row.dataset.rowGroup;
+        const hitBtn = row.querySelector('[data-row-hit]');
+        const hitSel = `.ag-drawer-row[data-open-session="${CSS.escape(sid)}"] [data-row-hit]`;
 
         row.addEventListener('click', e => {
-            if (e.target.closest('input, button')) return;
+            if (e.target.closest('.ag-row-hover-acts, input')) return;
             actions.clickSession(sid, { split: e.ctrlKey || e.metaKey });
         });
 
         row.addEventListener('contextmenu', e => {
             if (e.shiftKey) return;
             e.preventDefault();
-            openRowContextMenu(sid, { point: { x: e.clientX, y: e.clientY }, row }, row, container, store, actions);
+            openRowContextMenu(sid, { point: { x: e.clientX, y: e.clientY }, row }, hitBtn ?? row, container, store, actions);
         });
 
         row.addEventListener('keydown', e => {
-            if (e.target.closest('input, button')) return;
+            if (e.target.closest('.ag-row-hover-acts, input')) return;
             if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
                 e.preventDefault();
                 const rect = row.getBoundingClientRect();
                 openRowContextMenu(
                     sid,
                     { point: { x: rect.left + Math.min(24, rect.width / 2), y: rect.top + rect.height / 2 }, row },
-                    row,
+                    hitBtn ?? row,
                     container,
                     store,
                     actions
@@ -761,16 +762,39 @@ function wireDrawerEvents(container, store, actions, groups) {
                 const next = shiftIdInList(ids, sid, e.key === 'ArrowUp' ? -1 : 1);
                 if (!next) return;
                 e.preventDefault();
-                pendingFocusSelector = `.ag-drawer-row[data-open-session="${CSS.escape(sid)}"]`;
+                pendingFocusSelector = hitSel;
                 store.update(s => {
                     if (!s.ui.sessionOrderByGroup) s.ui.sessionOrderByGroup = {};
                     s.ui.sessionOrderByGroup[groupKey] = next;
                 });
                 return;
             }
-            if (e.key === 'Enter' || e.key === ' ') {
+            const low = e.key.toLowerCase();
+            if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+                if (low === 'r') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    startDrawerInlineRename(container, sid, store, actions);
+                    return;
+                }
+                if (low === 'p') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    pendingFocusSelector = hitSel;
+                    actions.togglePinSession(sid);
+                    return;
+                }
+                if (low === 'u') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    pendingFocusSelector = hitSel;
+                    actions.toggleUnreadSession(sid);
+                    return;
+                }
+            }
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
-                actions.clickSession(sid, { split: e.ctrlKey || e.metaKey });
+                actions.clickSession(sid, { split: true });
             }
         });
     }
@@ -961,7 +985,7 @@ function wireDrawerRowPointerDrag(container, store, actions, groups) {
         const origGroupKey = row.dataset.rowGroup;
 
         row.addEventListener('pointerdown', e => {
-            if (e.button !== 0 || e.target.closest('button, input')) return;
+            if (e.button !== 0 || e.target.closest('.ag-row-hover-acts, input')) return;
             const startX = e.clientX;
             const startY = e.clientY;
             const state = store.get();
@@ -1385,9 +1409,12 @@ function startDrawerInlineRename(container, sessionId, store, actions) {
     });
 
     let finished = false;
-    const finish = save => {
+    const finish = (save, restoreFocus = false) => {
         if (finished) return;
         finished = true;
+        if (restoreFocus) {
+            pendingFocusSelector = `.ag-drawer-row[data-open-session="${CSS.escape(sessionId)}"] [data-row-hit]`;
+        }
         const val = input.value.trim();
         if (save && val && val !== sess.title) {
             actions.renameSession(sessionId, val);
@@ -1399,10 +1426,11 @@ function startDrawerInlineRename(container, sessionId, store, actions) {
     input.addEventListener('click', e => e.stopPropagation());
     input.addEventListener('keydown', e => {
         e.stopPropagation();
-        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-        else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') { e.preventDefault(); finish(true, true); }
+        else if (e.key === 'Escape') { e.preventDefault(); finish(false, true); }
     });
-    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('blur', () => finish(true, false));
 }
 
 function startSectionInlineRename(container, sectionId, store, actions) {
@@ -1422,9 +1450,12 @@ function startSectionInlineRename(container, sectionId, store, actions) {
     input.scrollLeft = 0;
 
     let finished = false;
-    const finish = save => {
+    const finish = (save, restoreFocus = false) => {
         if (finished) return;
         finished = true;
+        if (restoreFocus) {
+            pendingFocusSelector = `[data-section-header="${CSS.escape(sectionId)}"]`;
+        }
         const val = input.value.trim();
         if (save && val && val !== sec.name) {
             actions.renameSection(sectionId, val);
@@ -1437,10 +1468,11 @@ function startSectionInlineRename(container, sectionId, store, actions) {
     input.addEventListener('pointerdown', e => e.stopPropagation());
     input.addEventListener('keydown', e => {
         e.stopPropagation();
-        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-        else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') { e.preventDefault(); finish(true, true); }
+        else if (e.key === 'Escape') { e.preventDefault(); finish(false, true); }
     });
-    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('blur', () => finish(true, false));
 }
 
 function openGroupContextMenu(group, where, opener, container, store, actions, groups) {
@@ -1961,8 +1993,8 @@ function buildNodeElement(node, store, actions, ctx) {
     divider.setAttribute('role', 'separator');
     divider.setAttribute('aria-orientation', node.dir === 'row' ? 'vertical' : 'horizontal');
     divider.setAttribute('aria-label', node.dir === 'row' ? 'Resize columns' : 'Resize rows');
-    divider.setAttribute('aria-valuemin', '15');
-    divider.setAttribute('aria-valuemax', '85');
+    divider.setAttribute('aria-valuemin', '25');
+    divider.setAttribute('aria-valuemax', '75');
     divider.setAttribute('aria-valuenow', String(Math.round(node.ratio * 100)));
     divider.title = 'Drag or use arrow keys to resize · Double-click or Enter to equalize';
     const bEl = buildNodeElement(node.b, store, actions, ctx);

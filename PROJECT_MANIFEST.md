@@ -242,12 +242,15 @@ app alone leaves the prototype behind for good.
   grouping, `Pinned` and custom sections, smooth pointer-driven lifted floating-card FLIP reorder
   (pointer-position hit-testing against untransformed layout midpoints) with clean recessed
   placeholders (preserving seamless cursor-following drag-out to the 2×2 canvas) and `Shift+↑/↓`
-  keyboard reorder with focus restoration, Customize view popover (grouping, density, reading
+  keyboard reorder plus `R`/`P`/`U` row shortcuts with focus restoration (using a stretched
+  sibling row-hit button so row actions are never nested inside `role="button"`), Customize view
+  popover (grouping, density, reading
   width, layouts, new section, shortcuts), right-click / `⋮` context menus across session rows
   (switch/open/hide, open in split, inline rename, pin, unread, `Section` flyout submenu,
   pop-out/dock, fork, end) and drawer group
   headers (inline section rename, collapse/expand, reorder, new/delete section), clean `2×2 grid`
-  hairline drop blueprint, and standalone synchronized pop-out windows.
+  hairline drop blueprint, and standalone synchronized pop-out windows (sharing live composer
+  drafts/attachments, theme/motion, focus/caret preservation, and opener disconnect recovery).
 - **Session view, Inspector, Markdown renderer, Find & jump rail** (`ui/session-view.js`,
   `ui/markdown.js`, `ui/format.js`, `ui/reorder.js`, `ui/agora.css`): single-line pane bar
   (content-sized inline click-to-rename title that temporarily hides other header controls, grows
@@ -274,7 +277,10 @@ app alone leaves the prototype behind for good.
   zero-DOM-mutation Find via CSS Custom Highlights (`CSS.highlights` + `::highlight(...)`, preserving
   spaces in non-empty queries), right-edge user-message jump rail, popover-preserving re-render
   wrapper (`withPreservedPopover`), and compact 1-row auto-growing composer (`36–160 px`) with
-  keyboard-navigable slash/`@` autocomplete (`↑`/`↓`, `Tab` autocomplete, `Enter` accept-and-send),
+  floating caret-aware slash/`@` autocomplete (`↑`/`↓`, `Tab` autocomplete, `Enter` inserting
+  `@` files and arg-taking commands without sending and extracting `@` references into `files`),
+  clipboard image paste with thumbnails, IME composition guards across text inputs, keyboard-focused
+  pane targeting and `Escape` dismissal with `inert`/focus return for narrow slide-over Inspectors,
   a merged Model & Effort stay-open popover (compact model list with right-aligned accent checkmark
   and digit shortcuts, hairline divider, and an `Effort` row opening a side flyout submenu with
   per-model effort levels, automatic step-down fallback, and CLI fallback warning note) and

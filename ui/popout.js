@@ -10,13 +10,20 @@ import './house-kit/tooltip.js';
 import { closeDialog, openDialog, say, topLayer } from './house-kit/layers.js';
 import { iconSvg } from './house-kit/icons.js';
 import { chosenPreset, motionStore, paint, paletteOf, setMotion, themeStore } from './house-kit/theme.js';
-import { openSessionFind, renderSessionView, startSessionRename, tickLiveCountdowns, withPreservedPopover } from './session-view.js';
+import { capturePaneState, openSessionFind, renderSessionView, restorePaneFocus, setSharedComposerState, startSessionRename, tickLiveCountdowns, withPreservedPopover } from './session-view.js';
 
 const themes = themeStore('agora');
-const activePreset = chosenPreset(themes.load());
-paint(paletteOf(activePreset.background, activePreset.accent));
-const motion = motionStore('agora').load();
-setMotion(motion.level, motion.off);
+const motions = motionStore('agora');
+function applyThemeAndMotion() {
+    const activePreset = chosenPreset(themes.load());
+    paint(paletteOf(activePreset.background, activePreset.accent));
+    const motion = motions.load();
+    setMotion(motion.level, motion.off);
+}
+applyThemeAndMotion();
+window.addEventListener('storage', e => {
+    if (!e.key || e.key.startsWith('agora.')) applyThemeAndMotion();
+});
 
 const host = document.getElementById('popout-host');
 const params = new URLSearchParams(location.search);
@@ -75,6 +82,9 @@ function openLocalNewSectionDialog(onCreate) {
     const form = dlg.querySelector('#popout-section-form');
     const input = dlg.querySelector('#popout-section-input');
     input.value = '';
+    input.onkeydown = e => {
+        if ((e.isComposing || e.keyCode === 229) && e.key === 'Enter') e.preventDefault();
+    };
     form.onsubmit = e => {
         e.preventDefault();
         const name = input.value.trim();
@@ -86,7 +96,7 @@ function openLocalNewSectionDialog(onCreate) {
     requestAnimationFrame(() => input.focus());
 }
 
-if (!bridge || !sessionId) {
+function renderDisconnected() {
     host.innerHTML = `
         <div class="hk-empty ag-popout-disconnected">
             <p>This session window is no longer connected to Agora.</p>
@@ -94,9 +104,16 @@ if (!bridge || !sessionId) {
         </div>
     `;
     host.querySelector('#btn-close-win')?.addEventListener('click', () => window.close());
+}
+
+if (!bridge || !sessionId) {
+    renderDisconnected();
 } else {
-    const { store, actions: openerActions } = bridge;
+    const { store, actions: openerActions, composerState } = bridge;
+    if (composerState) setSharedComposerState(composerState);
     const localUi = { say };
+    let dockedBack = false;
+    let disconnected = false;
     const actions = {
         ...openerActions,
         renameSession(sid, title) { openerActions.renameSession(sid, title, localUi); },
@@ -129,26 +146,59 @@ if (!bridge || !sessionId) {
     };
 
     const draw = () => {
-        const state = store.get();
+        if (disconnected) return;
+        let state;
+        try {
+            state = store.get();
+        } catch {
+            handleDisconnect();
+            return;
+        }
         const session = state.sessions.find(s => s.id === sessionId);
         if (!session) {
             window.close();
             return;
         }
         document.title = `${session.title} — Agora`;
+        const savedFocus = capturePaneState(host);
         withPreservedPopover(host, () => {
             renderSessionView(host, session, store, actions, {
                 paneId: `popout-${sessionId}`,
                 isPopout: true,
                 onDockBack: () => {
+                    dockedBack = true;
                     actions.dockBackSession(sessionId);
                     window.close();
                 },
             });
         });
+        restorePaneFocus(host, savedFocus);
     };
 
     const unsub = store.subscribe(draw);
+    const handleDisconnect = () => {
+        if (disconnected) return;
+        disconnected = true;
+        clearInterval(timer);
+        try { unsub(); } catch { /* ignore */ }
+        renderDisconnected();
+    };
+
+    const timer = setInterval(() => {
+        if (!window.opener || window.opener.closed) {
+            handleDisconnect();
+            return;
+        }
+        try {
+            tickLiveCountdowns(host, store);
+        } catch {
+            handleDisconnect();
+        }
+    }, 1000);
+    try {
+        window.opener?.addEventListener?.('pagehide', handleDisconnect);
+    } catch { /* ignore */ }
+
     draw();
 
     const popPaneId = `popout-${sessionId}`;
@@ -159,19 +209,31 @@ if (!bridge || !sessionId) {
     };
 
     window.addEventListener('keydown', e => {
+        if (disconnected) return;
         const mod = e.ctrlKey || e.metaKey;
         const key = e.key.toLowerCase();
         if (mod && !e.shiftKey && !e.altKey && key === 'f') {
+            if (topLayer()) return;
             e.preventDefault();
             openSessionFind(host, popPaneId);
             return;
         }
         if (mod && !e.shiftKey && !e.altKey && key === 'i') {
+            if (topLayer()) return;
             e.preventDefault();
-            actions.toggleInspector(popPaneId);
+            actions.toggleInspector(popPaneId, document);
             return;
         }
-        if (mod || e.altKey || e.shiftKey || isTypingTarget(e.target) || topLayer()) return;
+        if (e.key === 'Escape' && !e.defaultPrevented && !topLayer()) {
+            const shell = host.querySelector(`[data-pane-root="${CSS.escape(popPaneId)}"]`);
+            if (shell && shell.classList.contains('inspector-open') && shell.clientWidth > 0 && shell.clientWidth < 760) {
+                e.preventDefault();
+                actions.toggleInspector(popPaneId, document);
+                shell.querySelector('.ag-pane-actions [data-act="toggle-inspector"]')?.focus({ preventScroll: true });
+                return;
+            }
+        }
+        if (e.defaultPrevented || mod || e.altKey || e.shiftKey || isTypingTarget(e.target) || topLayer()) return;
         if (key === 'r') {
             e.preventDefault();
             startSessionRename(host, popPaneId);
@@ -184,10 +246,12 @@ if (!bridge || !sessionId) {
         }
     });
 
-    const timer = setInterval(() => tickLiveCountdowns(host, store), 1000);
     window.addEventListener('beforeunload', () => {
         clearInterval(timer);
-        unsub();
-        bridge.notifyPopoutClosed(sessionId);
+        try { window.opener?.removeEventListener?.('pagehide', handleDisconnect); } catch { /* ignore */ }
+        try { unsub(); } catch { /* ignore */ }
+        if (!dockedBack && !disconnected) {
+            try { bridge.notifyPopoutClosed(sessionId); } catch { /* ignore */ }
+        }
     });
 }
