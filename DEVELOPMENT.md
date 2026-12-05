@@ -12,8 +12,9 @@
 | Claude Code, `agy` | the CLIs the manager runs, on `PATH` as `claude` and `agy`; `claude --version` and `agy --version` give the version the adapters were researched on (manifest *Environment*) |
 | Shell | Git Bash for the commands here, PowerShell 5.1 for Windows cmdlets (below) |
 
-Tauri's CLI and Playwright are not installed yet: each arrives with its part (Playwright with
-part 1, Tauri with part 2) and joins the manifest's *Environment* table then.
+`@playwright/test` (1.65.2) is installed via npm and drives the installed desktop Chrome without
+downloading bundled browsers; Tauri's CLI arrives with part 2 and joins the manifest's
+*Environment* table then.
 
 ## The shells on this machine
 
@@ -83,9 +84,23 @@ endings (`core.autocrlf` is on); `.gitattributes` keeps shell scripts and `.gith
 ## Build and test
 
 There is no build yet: part 2 (the core and the Claude adapter) brings it, and its command
-comes here then. There is no test command yet: part 1 brings the Playwright UI suite over the
-prototype, and part 2 the stand-ins and a test suite over them, which are the test command from
-then on. Green will mean every test passing and the build warning-free.
+comes here then.
+
+**Install (UI suite):** `npm install` (in PowerShell 5.1, `npm.cmd install`, since `npm.ps1` is
+blocked under the `Restricted` execution policy). Installs `@playwright/test` from
+`package-lock.json`; do **not** run `playwright install`, because `playwright.config.mjs` drives
+the installed desktop Chrome via `channel: 'chrome'` (or the `CHROME` environment variable when
+set) with no bundled browser download.
+
+**Test command:** `node tests/run.mjs` (also `npm test` / `npm.cmd test`). It starts an ephemeral
+`ui/house-kit/tools/serve.mjs 0` on loopback, runs house-style `tokens.mjs` and `align.mjs`
+unchanged against it (refusing a 0-comparison cold-load pass), runs the Playwright suite in
+`tests/*.spec.js` against the same server, and stops the server on exit. To run Playwright alone
+(using the fallback server on port `4179`), run `node node_modules/playwright/cli.js test` (or
+`npm run test:pw`).
+
+Part 2 adds the stand-ins and core test suite alongside this command. Green means every check and
+test passing and, from part 2, the build warning-free.
 
 ## Testing practice
 
@@ -208,6 +223,15 @@ the PC).
   throwaway one.
 
 ## Traps that have cost time
+
+- **PowerShell 5.1 blocks `npm` and `npx` shims (`Restricted` execution policy):** running `npm`
+  or `npx` loads `npm.ps1` and fails with `UnauthorizedAccess`. Use `npm.cmd` / `npx.cmd` in
+  PowerShell 5.1, or invoke scripts directly with `node` (`node tests/run.mjs`,
+  `node node_modules/playwright/cli.js test`).
+- **`house-style/checks/align.mjs` fixed 1 s load wait can read `0 pairs compared` on a cold
+  start and still exit 0:** `tests/run.mjs` watches for `0 pairs compared` (and `0 tokens
+  compared` from `tokens.mjs`), retries `align.mjs` once on a cold load, and fails if a check
+  still compared 0 items.
 
 ## Publishing to GitHub
 

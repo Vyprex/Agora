@@ -246,7 +246,8 @@ hook refuses, fix the commit — never bypass the hook.
 ## Build & run
 
 - Build: none yet — part 2 (the core and the Claude adapter) brings it.
-- Test: none yet — part 1 brings the Playwright UI suite.
+- Test: `node tests/run.mjs` (runs `tokens.mjs`, `align.mjs`, and the Playwright UI suite over
+  installed Chrome; `npm test` / `npm.cmd test` in PowerShell 5.1).
 - Concept: `node ui/house-kit/tools/serve.mjs 0`, then `/index.html` at the address it prints.
 - Real target: the prototype in the desktop browser (part 1), then the manager's window on
   Windows 11 (part 2 on) — the changed behaviour works there.

@@ -2,16 +2,23 @@
 
 ## Now
 
-**Round:** Part 1 — Screen 1 hardening pass (all 3 commits complete; awaiting owner checks for final Screen 1 sign-off).
-**Build:** none yet (part 2); checks green (`tokens.mjs` 60/60, `align.mjs` 367/367, headless Chrome Commit 3 suite 31/31 + 2 house checks = 33/33, 0 browser errors).
-**Done this session:** Completed and verified Commit 3 of the Screen 1 hardening pass (`ui/session-view.js`, `ui/screens/sessions.js`, `ui/popout.js`, `ui/app.js`, `ui/shell.js`, `ui/proto/data.js`, `ui/agora.css`) and followed up on the owner's autocomplete preference: all slash commands now accept-and-send on `Enter` and autocomplete-only on `Tab`, while `@` file mentions remain insert-only on `Enter`/`Tab`. Detached prototype tray server running on port `4173`.
-**In flight:** None (all commits pushed; clean working tree).
-**Left on disk:** Detached prototype tray server running at `http://localhost:4173/index.html` via `house-style/tools/tray.ps1` (icon in Windows notification area).
-**Exact next step:** Wait for the owner's browser checks and Screen 1 sign-off (or any further Screen 1 tweaks). On sign-off, record Screen 1 in `STATUS.md § Done`, remove *Screen 1 hardening pass (agreed)* from `§ Next`, and ask which screen or Round to start next.
+**Round:** Part 1 — Screen 1 Playwright UI suite (after Commit 3; awaiting WebView2 choice & Screen 1 sign-off).
+**Build:** none yet (part 2); `node tests/run.mjs` green (`tokens.mjs` 60/60, `align.mjs` 367/367, Playwright 16/16 passed, 0 failed, 0 browser errors).
+**Done this session:** Installed `@playwright/test` `1.65.2` (system Chrome, no bundled download); added committed suite (`playwright.config.mjs`, `tests/run.mjs`, `tests/helpers.mjs`, `tests/screen1-{state,content,layout}.spec.js`) covering Commits 1–3 + slash `Enter`/`Tab`; proved 3 planted faults fail and pass once removed; updated manifest, `DEVELOPMENT.md`, and `AGENTS.md`.
+**In flight:** None (clean working tree; WebView2 CDP proposal waits on owner).
+**Left on disk:** Detached prototype tray server at `http://localhost:4173/index.html` (`house-style/tools/tray.ps1`).
+**Exact next step:** Wait for owner's Step 4 WebView2 decision and Screen 1 sign-off; Claude in `house-style` can rerun on the recorded suite commit.
 **Not yet confirmed by the owner:**
-1. Screen 1 hardening pass (Commits 1–3 + uniform slash-command `Enter` send / `Tab` autocomplete) and final Screen 1 sign-off in the browser.
-**Waiting on the owner:** `/clear` then `"go"` (or browser feedback / sign-off on Screen 1 at `http://localhost:4173/index.html`).
-**Part 1 in `agy`:** Playwright reach check is provisional until Claude in `house-style` reruns it.
+1. Screen 1 hardening pass + committed Playwright suite & final Screen 1 sign-off (`http://localhost:4173/index.html`).
+2. Step 4 WebView2 CDP reach plan (defer live probe to Part 2 Tauri skeleton vs Part 1 throwaway host / `msedge` proxy).
+**Waiting on the owner:** Step 4 WebView2 choice and Screen 1 sign-off.
+**Part 1 in `agy` — Playwright rerun record (provisional until Claude in `house-style` reruns):**
+- **Suite commit:** pending (parent `e4398fa`); **versions:** Node `v24.20.0`, Playwright `1.65.2`, Chrome `158.0.8127.108`.
+- **Commands (clean):** `npm.cmd install --save-dev --save-exact @playwright/test` → exit `0` (3 pkgs, no browser download); `node tests/run.mjs` → exit `0` (`tokens.mjs` 60/60, `align.mjs` 367/367, Playwright 16 passed / 0 failed); `node node_modules/playwright/cli.js test` → exit `0` (16 passed / 0 failed).
+- **Planted faults (each via `node tests/run.mjs`, exit `1`, 1 failed / 15 passed, then removed):**
+  1. Omitted subagent `Stop` (`ui/session-view.js:2744`) → `tests/screen1-content.spec.js:10` (`running subagent cards show live elapsed timer and Stop marks them stopped`).
+  2. Disabled Find hidden-match auto-expand (`ui/session-view.js:754`) → `tests/screen1-content.spec.js:199` (`Find matches across elements, expands collapsed hidden matches, resets on switch and restores focus`).
+  3. Set `.ag-composer-suggest` `position: static` (`ui/agora.css:4501`) → `tests/screen1-layout.spec.js:11` (`2x2 narrow panes keep zero horizontal overflow, floating suggest, stream floor and hidden jump rail`).
 **Turned-down alternatives (agreed):** Permanent inspector on narrow splits, flat 3-level verbosity, right-aligned user bubbles, cloud artboards/embedded browser/side-chat, `Ended today` in live drawer, narrow rail, `Top bar + Ctrl K`, `Slim bar`, `Edge tab`/`Pane corner`, `Snap bar`, explicit pane focus, drawer search, `Split right`/`down` in `⋮`, hover-peek drawer, sessions in tray, splits > `/4`, 3×3 grid, close resizing siblings, Bell in nav, pane tabs, floating windows, 3-row header, Top bar drawer toggle (`After nav`), blue drop-insertion lines, visible Inspector `↑/↓` card buttons, per-session transcript controls in Title menu, side-by-side in-pane diff review tab, auto-splitting on plain drawer click, deferring Screen 1 audit fixes to Parts 2/4.
 **Open questions** (numbered as § Next cites them; 1 settled in manifest; `Top bar`, `After nav`, `2×2 grid`, `/4` cap, no pane focus, Find in header & accounts-only tray settled):
 

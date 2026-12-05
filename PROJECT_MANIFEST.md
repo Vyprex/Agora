@@ -33,14 +33,15 @@ detail.
 | Rust | 1.99.1 | toolchain `stable-x86_64-pc-windows-msvc`, through rustup 1.29.3; the manager is one Rust program (*Design decisions*, Rust and Tauri) |
 | Cargo | 1.99.1 | with the toolchain |
 | Node | 24.20.0 | npm 11.19.0; serves the concept (the kit copy's `tools/serve.mjs`) and runs the UI suite |
+| `@playwright/test` | 1.65.2 | UI regression suite over the prototype and, from part 2, the manager's window; drives the installed desktop Chrome (`channel: 'chrome'`, or `CHROME` env override) with no bundled browser download |
 | WebView2 Runtime | 158.0.4370.45 | evergreen; where Tauri draws the window on Windows |
 | House kit | H7 | copied word for word into `ui/house-kit/` (house-style commit 8108863, stamp in `ui/house-kit.from`); Lucide 1.56.0 comes with it |
 | Claude Code | 2.1.334 | not a dependency: a CLI the manager runs, unmodified; the version the adapter's research was done on |
 | `agy` (Antigravity CLI) | 1.5.22 | as Claude Code above |
 
 Each library and outside service joins this table with the part that needs it, with its exact
-version and reason: Playwright with part 1, Tauri with part 2, OpenRouter's public model list
-with part 7 (its published limits measured then), the shared GitHub repository with part 8.
+version and reason: Tauri with part 2, OpenRouter's public model list with part 7 (its published
+limits measured then), the shared GitHub repository with part 8.
 
 ---
 
@@ -80,6 +81,17 @@ with part 7 (its published limits measured then), the shared GitHub repository w
     prototype bar outside the app (state switcher, accounts-only Windows tray menu preview, and
     reset), gated by `isPrototype`.
   - `ui/house-kit/` — verbatim copy of the H7 house kit (*The interface*).
+- `package.json`, `package-lock.json`, `playwright.config.mjs`, `tests/` — the Playwright UI suite
+  and runner over the prototype (drives installed Chrome with no bundled browser download):
+  - `tests/run.mjs` — unified test command: boots an ephemeral `serve.mjs 0` on loopback, runs
+    house-style `tokens.mjs` and `align.mjs` unchanged (failing if either compares 0 items), then
+    runs the Playwright suite against that server and stops it cleanly.
+  - `tests/helpers.mjs` — shared page-error collector, animation-frame wait helper, human-paced
+    typing helper, and workspace navigation helpers.
+  - `tests/screen1-state.spec.js`, `tests/screen1-content.spec.js`, `tests/screen1-layout.spec.js`
+    — committed Screen 1 regression specs using semantic locators, post-action waits, and paced
+    input across state guards, multi-queue, switching, subagents, diffs, Markdown, Find, narrow
+    2×2 layouts, composer autocomplete, keyboard/ARIA hygiene, and synchronized pop-out windows.
 
 Core and adapter trees grow from part 2.
 
@@ -485,7 +497,9 @@ the plan's, in `STATUS.md § Next`, until the part that builds it moves it here.
 ## Build & run
 
 - Build: none yet — part 2 (the core and the Claude adapter) brings it.
-- Test: none yet — part 1 brings the Playwright UI suite.
+- Test: `node tests/run.mjs` (or `npm test` / `npm.cmd test` in PowerShell 5.1) — runs house-style
+  `tokens.mjs`, `align.mjs`, and the Playwright UI suite over installed Chrome;
+  `node node_modules/playwright/cli.js test` runs Playwright alone.
 - Concept: `node ui/house-kit/tools/serve.mjs 0`, then `/index.html` at the address it prints
   (the page comes with part 1).
 - Real target: the prototype in the desktop browser (part 1), then the manager's window on
