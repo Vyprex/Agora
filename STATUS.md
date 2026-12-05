@@ -13,7 +13,7 @@
 2. Step 4 WebView2 CDP reach plan (defer live probe to Part 2 Tauri skeleton vs Part 1 throwaway host / `msedge` proxy).
 **Waiting on the owner:** Step 4 WebView2 choice and Screen 1 sign-off.
 **Part 1 in `agy` — Playwright rerun record (provisional until Claude in `house-style` reruns):**
-- **Suite commit:** pending (parent `e4398fa`); **versions:** Node `v24.20.0`, Playwright `1.65.2`, Chrome `158.0.8127.108`.
+- **Suite commit:** `ff3e8fd` (`ff3e8fda8f92aebadaf625bc553430d0da01a9fb`, parent `e4398fa`); **versions:** Node `v24.20.0`, Playwright `1.65.2`, Chrome `158.0.8127.108`.
 - **Commands (clean):** `npm.cmd install --save-dev --save-exact @playwright/test` → exit `0` (3 pkgs, no browser download); `node tests/run.mjs` → exit `0` (`tokens.mjs` 60/60, `align.mjs` 367/367, Playwright 16 passed / 0 failed); `node node_modules/playwright/cli.js test` → exit `0` (16 passed / 0 failed).
 - **Planted faults (each via `node tests/run.mjs`, exit `1`, 1 failed / 15 passed, then removed):**
   1. Omitted subagent `Stop` (`ui/session-view.js:2744`) → `tests/screen1-content.spec.js:10` (`running subagent cards show live elapsed timer and Stop marks them stopped`).
